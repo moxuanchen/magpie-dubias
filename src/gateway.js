@@ -190,6 +190,436 @@ function extractChatText(choice) {
   return '';
 }
 
+function extractDeltaContent(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter(item => item && (item.type === 'text' || typeof item.text === 'string') && typeof item.text === 'string')
+      .map(item => item.text)
+      .join('');
+  }
+  return '';
+}
+
+function countIntegersQuick(text) {
+  if (typeof text !== 'string' || !text) return 0;
+  const matches = text.match(/\b\d+\b/g);
+  return matches ? matches.length : 0;
+}
+
+function isLikelySsePrefix(trimmed) {
+  return trimmed.startsWith('data:') || trimmed.startsWith('event:') || trimmed.startsWith(':');
+}
+
+function classifyStreamErrorPayload(errObj) {
+  const msg =
+    typeof errObj === 'string'
+      ? errObj
+      : typeof errObj?.message === 'string'
+        ? errObj.message
+        : typeof errObj?.error?.message === 'string'
+          ? errObj.error.message
+          : '';
+  const status = Number.isInteger(errObj?.status)
+    ? errObj.status
+    : Number.isInteger(errObj?.code)
+      ? errObj.code
+      : undefined;
+  const lower = `${msg} ${errObj?.type ?? ''} ${errObj?.code ?? ''}`.toLowerCase();
+  if (status === 429 || /rate.?limit|too many requests|throttl/.test(lower)) {
+    return new ProbeError('rate_limited', 429, 2_000, msg || 'rate_limited');
+  }
+  if (status === 402 || /insufficient_quota|quota.*exceeded|out of quota|credit balance/.test(lower)) {
+    return new ProbeError('quota_exhausted', status ?? 402, undefined, msg || 'quota_exhausted');
+  }
+  if (status && status >= 500) {
+    return new ProbeError('upstream_error', status, undefined, msg || 'upstream_error');
+  }
+  return new ProbeError('invalid_response', status, undefined, msg || 'invalid_response');
+}
+
+function createChatSseParser(startedAt) {
+  let lineBuffer = '';
+  let dataLines = [];
+  let responseId = null;
+  let responseModel = null;
+  let finishReason = null;
+  let rawUsage = null;
+  let ttftMs = null;
+  let sawEvent = false;
+  let done = false;
+  let streamError = null;
+  const textParts = [];
+  const refusalParts = [];
+
+  function dispatchData(payload) {
+    const trimmed = payload.trim();
+    if (!trimmed) return;
+    if (trimmed === '[DONE]') {
+      done = true;
+      sawEvent = true;
+      return;
+    }
+    let obj;
+    try {
+      obj = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (!obj || typeof obj !== 'object') return;
+    sawEvent = true;
+
+    if (obj.error) {
+      streamError = obj.error;
+      return;
+    }
+    if (typeof obj.id === 'string' && obj.id) responseId = obj.id;
+    if (typeof obj.model === 'string' && obj.model) responseModel = obj.model;
+    if (obj.usage && typeof obj.usage === 'object') rawUsage = obj.usage;
+
+    const choice = Array.isArray(obj.choices) ? obj.choices[0] : null;
+    if (!choice) return;
+    const delta = choice.delta ?? choice.message ?? null;
+    if (delta && typeof delta === 'object') {
+      const piece = extractDeltaContent(delta.content);
+      if (piece) {
+        if (ttftMs === null) ttftMs = Math.max(1, Date.now() - startedAt);
+        textParts.push(piece);
+      }
+      if (typeof delta.refusal === 'string' && delta.refusal) {
+        refusalParts.push(delta.refusal);
+      }
+    }
+    if (typeof choice.finish_reason === 'string' && choice.finish_reason) {
+      finishReason = choice.finish_reason;
+    }
+  }
+
+  function flushEvent() {
+    if (!dataLines.length) return;
+    const payload = dataLines.join('\n');
+    dataLines = [];
+    dispatchData(payload);
+  }
+
+  function processLine(rawLine) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line === '') {
+      flushEvent();
+      return;
+    }
+    if (line.startsWith(':')) return;
+    if (line.startsWith('data:')) {
+      const value = line[5] === ' ' ? line.slice(6) : line.slice(5);
+      // Support compact proxies that omit blank lines between single-line JSON `data:` events.
+      if (dataLines.length) {
+        const pending = dataLines.join('\n').trim();
+        if (pending === '[DONE]') {
+          flushEvent();
+        } else if (pending.startsWith('{') && pending.endsWith('}')) {
+          try {
+            JSON.parse(pending);
+            flushEvent();
+          } catch {
+            // Multi-line JSON event still accumulating.
+          }
+        }
+      }
+      dataLines.push(value);
+    }
+  }
+
+  function push(chunkText) {
+    if (!chunkText) return;
+    lineBuffer += chunkText;
+    let idx;
+    while ((idx = lineBuffer.indexOf('\n')) !== -1) {
+      const line = lineBuffer.slice(0, idx);
+      lineBuffer = lineBuffer.slice(idx + 1);
+      processLine(line);
+    }
+  }
+
+  function finish() {
+    if (lineBuffer.length) {
+      processLine(lineBuffer);
+      lineBuffer = '';
+    }
+    flushEvent();
+  }
+
+  function getText() {
+    return textParts.join('');
+  }
+
+  function result() {
+    return {
+      text: textParts.join(''),
+      refusal: refusalParts.join(''),
+      responseId,
+      responseModel,
+      finishReason,
+      usage: rawUsage,
+      ttftMs,
+      sawEvent,
+      done,
+      streamError,
+    };
+  }
+
+  return { push, finish, getText, result };
+}
+
+export async function readStreamedResponse(
+  response,
+  {
+    startedAt = Date.now(),
+    abortPromise = null,
+    getAbortReason = () => null,
+    setActiveReader = () => {},
+    clearFirstChunkTimer = () => {},
+    resetIdleTimer = () => {},
+    signal = null,
+    minPartialIntegers = 80,
+  } = {},
+) {
+  const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
+
+  const buildSseOutput = (sse, firstByteAt, truncatedStream) => {
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const parsed = sse.result();
+    const rawTtft = parsed.ttftMs ?? (firstByteAt ? Math.max(1, firstByteAt - startedAt) : latencyMs);
+    return {
+      streamed: true,
+      truncatedStream: Boolean(truncatedStream),
+      parsed,
+      latencyMs,
+      ttftMs: Math.max(1, Math.min(rawTtft, latencyMs)),
+    };
+  };
+
+  const buildJsonOutput = rawText => {
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      throw new ProbeError('invalid_response');
+    }
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    return {
+      streamed: false,
+      truncatedStream: false,
+      data,
+      latencyMs,
+      ttftMs: latencyMs,
+    };
+  };
+
+  // Fallback for mocked Response objects without ReadableStream body.
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    clearFirstChunkTimer();
+    let rawText;
+    try {
+      const readText =
+        typeof response.text === 'function'
+          ? response.text()
+          : response.json().then(obj => JSON.stringify(obj));
+      if (abortPromise) {
+        readText.catch(() => {});
+        const raced = await Promise.race([
+          readText.then(text => ({ ok: true, text })),
+          abortPromise,
+        ]);
+        if (raced?.aborted) {
+          throw new ProbeError(raced.reason === 'cancelled' || signal?.aborted ? 'cancelled' : 'timeout');
+        }
+        rawText = raced.text;
+      } else {
+        rawText = await readText;
+      }
+    } catch (error) {
+      if (error instanceof ProbeError) throw error;
+      const reason = getAbortReason();
+      throw new ProbeError(
+        signal?.aborted || reason === 'cancelled' ? 'cancelled' : reason ? 'timeout' : 'invalid_response',
+      );
+    }
+    const trimmed = String(rawText ?? '').trimStart();
+    if (
+      contentType.includes('text/event-stream') ||
+      (!contentType.includes('application/json') && isLikelySsePrefix(trimmed))
+    ) {
+      const sse = createChatSseParser(startedAt);
+      sse.push(rawText);
+      sse.finish();
+      const out = buildSseOutput(sse, Date.now(), false);
+      if (out.parsed.streamError && countIntegersQuick(out.parsed.text) < minPartialIntegers) {
+        throw classifyStreamErrorPayload(out.parsed.streamError);
+      }
+      return out;
+    }
+    return buildJsonOutput(rawText);
+  }
+
+  const reader = response.body.getReader();
+  setActiveReader(reader);
+  const decoder = new TextDecoder('utf-8');
+  let mode = contentType.includes('text/event-stream')
+    ? 'sse'
+    : contentType.includes('application/json')
+      ? 'json'
+      : null;
+  let pendingPrefix = '';
+  const jsonChunks = [];
+  const sse = createChatSseParser(startedAt);
+  let sawFirstBytes = false;
+  let firstByteAt = null;
+
+  try {
+    while (true) {
+      let step;
+      try {
+        const readPromise = reader.read();
+        if (abortPromise) {
+          readPromise.catch(() => {});
+          step = await Promise.race([readPromise, abortPromise]);
+        } else {
+          step = await readPromise;
+        }
+      } catch {
+        const reason = getAbortReason();
+        if (signal?.aborted || reason === 'cancelled') {
+          throw new ProbeError('cancelled');
+        }
+        if (mode === 'sse') {
+          sse.push(decoder.decode());
+          sse.finish();
+          if (countIntegersQuick(sse.getText()) >= minPartialIntegers) {
+            return buildSseOutput(sse, firstByteAt, true);
+          }
+        }
+        throw new ProbeError(reason ? 'timeout' : 'invalid_response');
+      }
+
+      if (step?.aborted) {
+        const reason = step.reason || getAbortReason();
+        if (reason === 'cancelled' || signal?.aborted) {
+          throw new ProbeError('cancelled');
+        }
+        if ((reason === 'idle_timeout' || reason === 'total_timeout') && mode === 'sse') {
+          sse.push(decoder.decode());
+          sse.finish();
+          if (countIntegersQuick(sse.getText()) >= minPartialIntegers) {
+            return buildSseOutput(sse, firstByteAt, true);
+          }
+        }
+        throw new ProbeError('timeout');
+      }
+
+      if (step.done) break;
+      const chunk = step.value;
+      if (!chunk || chunk.byteLength === 0) continue;
+
+      if (!sawFirstBytes) {
+        sawFirstBytes = true;
+        firstByteAt = Date.now();
+        clearFirstChunkTimer();
+      }
+      resetIdleTimer();
+
+      const decoded = decoder.decode(chunk, { stream: true });
+      if (!decoded) continue;
+
+      if (mode === null) {
+        pendingPrefix += decoded;
+        const trimmed = pendingPrefix.trimStart();
+        if (!trimmed) continue;
+        if (trimmed[0] === '{' || trimmed[0] === '[') {
+          mode = 'json';
+          jsonChunks.push(pendingPrefix);
+        } else if (isLikelySsePrefix(trimmed)) {
+          mode = 'sse';
+          sse.push(pendingPrefix);
+        } else {
+          mode = 'json';
+          jsonChunks.push(pendingPrefix);
+        }
+        pendingPrefix = '';
+      } else if (mode === 'sse') {
+        sse.push(decoded);
+      } else {
+        jsonChunks.push(decoded);
+      }
+    }
+
+    const tail = decoder.decode();
+    if (mode === null) {
+      pendingPrefix += tail;
+      const trimmed = pendingPrefix.trimStart();
+      if (isLikelySsePrefix(trimmed)) {
+        mode = 'sse';
+        sse.push(pendingPrefix);
+      } else {
+        mode = 'json';
+        jsonChunks.push(pendingPrefix);
+      }
+    } else if (mode === 'sse') {
+      if (tail) sse.push(tail);
+    } else if (tail) {
+      jsonChunks.push(tail);
+    }
+
+    if (mode === 'sse') {
+      sse.finish();
+      const parsed = sse.result();
+      if (parsed.streamError) {
+        if (countIntegersQuick(parsed.text) >= minPartialIntegers) {
+          return buildSseOutput(sse, firstByteAt, true);
+        }
+        throw classifyStreamErrorPayload(parsed.streamError);
+      }
+      return buildSseOutput(sse, firstByteAt, false);
+    }
+
+    return buildJsonOutput(jsonChunks.join(''));
+  } finally {
+    setActiveReader(null);
+    try {
+      reader.releaseLock();
+    } catch {}
+  }
+}
+
+function nextGateway400State(state, errMsg) {
+  const msg = String(errMsg || '');
+  if (/(model[_ ]not[_ ]found|unknown model|invalid.*model|insufficient_quota|credit balance|context_length_exceeded)/i.test(msg)) {
+    return null;
+  }
+  const mentionsStreamOpts = /stream_options|include_usage/i.test(msg);
+  const mentionsReasoning = /reasoning[_-]?effort|\breasoning\b/i.test(msg);
+  const mentionsStreamOnly = !mentionsStreamOpts && /\bstream\b/i.test(msg);
+
+  if (mentionsReasoning && !mentionsStreamOpts && state.useLowEffort) {
+    return { ...state, useLowEffort: false };
+  }
+  if (mentionsStreamOpts && state.useStreamOptions) {
+    return { ...state, useStreamOptions: false };
+  }
+  if (mentionsStreamOnly && state.useStream) {
+    return { ...state, useStream: false, useStreamOptions: false };
+  }
+  if (state.useStreamOptions) {
+    return { ...state, useStreamOptions: false };
+  }
+  if (state.useLowEffort) {
+    return { ...state, useLowEffort: false };
+  }
+  if (state.useStream) {
+    return { ...state, useStream: false, useStreamOptions: false };
+  }
+  return null;
+}
+
 function extractUsage(response) {
   const u = response?.usage;
   if (!u || typeof u !== 'object') {
@@ -219,7 +649,10 @@ export function createGateway({
   adminKey,
   localKey = process.env.MAGPIE_LOCAL_KEY || process.env.MAGPIE_KEY || '',
   fetcher = fetch,
-  probeTimeout = 120_000,
+  probeTimeout = 150_000,
+  firstChunkTimeout = 50_000,
+  idleTimeout = 35_000,
+  stream = true,
 } = {}) {
   const origin = loopback(url);
   const keyShape = /^[\x21-\x7e]{12,512}$/;
@@ -440,7 +873,144 @@ export function createGateway({
     return trace;
   }
 
-  async function probe(target, challenge, signal) {
+  async function requestCompletion(
+    path,
+    {
+      body,
+      headers,
+      timeout = probeTimeout,
+      firstChunkTimeoutMs = firstChunkTimeout,
+      idleTimeoutMs = idleTimeout,
+      signal,
+    } = {},
+  ) {
+    const mergedHeaders = { ...(headers ?? {}) };
+    if (!Object.keys(mergedHeaders).some(k => k.toLowerCase() === 'content-type')) {
+      mergedHeaders['Content-Type'] = 'application/json';
+    }
+    if (
+      cleanLocalKey &&
+      !Object.keys(mergedHeaders).some(k => ['authorization', 'x-api-key'].includes(k.toLowerCase()))
+    ) {
+      mergedHeaders.Authorization = `Bearer ${cleanLocalKey}`;
+    }
+
+    const startedAt = Date.now();
+    const reqController = new AbortController();
+    let abortReason = null;
+    let activeReader = null;
+    let abortResolve;
+    const abortPromise = new Promise(resolve => {
+      abortResolve = resolve;
+    });
+
+    const triggerAbort = reason => {
+      if (abortReason) return;
+      abortReason = reason;
+      try {
+        reqController.abort();
+      } catch {}
+      try {
+        activeReader?.cancel?.().catch(() => {});
+      } catch {}
+      abortResolve({ aborted: true, reason });
+    };
+
+    const onParentAbort = () => triggerAbort('cancelled');
+    if (signal?.aborted) {
+      triggerAbort('cancelled');
+      throw new ProbeError('cancelled');
+    }
+    signal?.addEventListener('abort', onParentAbort, { once: true });
+
+    let totalTimer = setTimeout(() => triggerAbort('total_timeout'), timeout);
+    let firstChunkTimer = setTimeout(() => triggerAbort('first_chunk_timeout'), firstChunkTimeoutMs);
+    let idleTimer = null;
+
+    const clearFirstChunkTimer = () => {
+      if (firstChunkTimer) {
+        clearTimeout(firstChunkTimer);
+        firstChunkTimer = null;
+      }
+    };
+    const resetIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => triggerAbort('idle_timeout'), idleTimeoutMs);
+    };
+    const cleanup = () => {
+      if (totalTimer) {
+        clearTimeout(totalTimer);
+        totalTimer = null;
+      }
+      clearFirstChunkTimer();
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      signal?.removeEventListener('abort', onParentAbort);
+    };
+
+    try {
+      let response;
+      try {
+        response = await fetcher(origin + path, {
+          method: 'POST',
+          headers: mergedHeaders,
+          body: JSON.stringify(body),
+          proxy: false,
+          redirect: 'error',
+          signal: reqController.signal,
+        });
+      } catch {
+        if (signal?.aborted || abortReason === 'cancelled') throw new ProbeError('cancelled');
+        if (abortReason) throw new ProbeError('timeout');
+        throw new ProbeError('gateway_unavailable');
+      }
+
+      if (!response.ok) {
+        clearFirstChunkTimer();
+        let errMsg = '';
+        try {
+          const textP = response.text();
+          textP.catch(() => {});
+          const raced = await Promise.race([textP.then(text => ({ text })), abortPromise]);
+          if (!raced?.aborted && typeof raced?.text === 'string') {
+            errMsg = raced.text.slice(0, 300);
+          }
+        } catch {}
+        const code =
+          response.status === 429
+            ? 'rate_limited'
+            : [401, 403].includes(response.status)
+              ? 'forbidden'
+              : response.status >= 500
+                ? 'upstream_error'
+                : 'request_rejected';
+        throw new ProbeError(
+          code,
+          response.status,
+          response.status === 429 ? parseRetryAfter(response.headers.get('retry-after')) : undefined,
+          errMsg || code,
+        );
+      }
+
+      return await readStreamedResponse(response, {
+        startedAt,
+        abortPromise,
+        getAbortReason: () => abortReason,
+        setActiveReader: r => {
+          activeReader = r;
+        },
+        clearFirstChunkTimer,
+        resetIdleTimer,
+        signal,
+      });
+    } finally {
+      cleanup();
+    }
+  }
+
+  async function probe(target, challenge, signal, options = {}) {
     let cursor = null;
     try {
       cursor = await readTrace(traceCursor, signal);
@@ -449,45 +1019,74 @@ export function createGateway({
       cursor = null;
     }
 
-    const session = `magpie-modeldial-${randomUUID()}`;
     const wantsLowEffort = Boolean(target.lowEffort?.has(target.model));
     const maxTokens = Number.isInteger(challenge.maxTokens) ? challenge.maxTokens : 4096;
+    const initialStream =
+      typeof options?.stream === 'boolean'
+        ? options.stream
+        : typeof challenge?.stream === 'boolean'
+          ? challenge.stream
+          : Boolean(stream);
+    const effProbeTimeout = Number.isFinite(options?.probeTimeout) ? options.probeTimeout : probeTimeout;
+    const effFirstChunkTimeout = Number.isFinite(options?.firstChunkTimeout)
+      ? options.firstChunkTimeout
+      : firstChunkTimeout;
+    const effIdleTimeout = Number.isFinite(options?.idleTimeout) ? options.idleTimeout : idleTimeout;
 
-    const executeCompletion = async useLowEffort => {
-      const started = Date.now();
+    let session = `magpie-modeldial-${randomUUID()}`;
+    const executeCompletion = async state => {
+      session = `magpie-modeldial-${randomUUID()}`;
       const body = {
         model: target.model,
         messages: [{ role: 'user', content: challenge.prompt }],
         max_tokens: maxTokens,
-        stream: false,
-        ...(useLowEffort ? { reasoning_effort: 'low' } : {}),
+        stream: state.useStream,
+        ...(state.useStream && state.useStreamOptions ? { stream_options: { include_usage: true } } : {}),
+        ...(state.useLowEffort ? { reasoning_effort: 'low' } : {}),
       };
-      const data = await request('/v1/chat/completions', {
+      const out = await requestCompletion('/v1/chat/completions', {
         body,
         headers: {
           'User-Agent': 'Magpie-ModelDial-Detector',
           'X-Magpie-Account': target.pin,
           'X-Magpie-Session': session,
+          ...(state.useStream ? { Accept: 'text/event-stream, application/json' } : {}),
         },
-        timeout: probeTimeout,
+        timeout: effProbeTimeout,
+        firstChunkTimeoutMs: effFirstChunkTimeout,
+        idleTimeoutMs: effIdleTimeout,
         signal,
       });
-      return { data, latencyMs: Math.max(1, Date.now() - started), usedLowEffort: useLowEffort };
+      return { ...out, usedLowEffort: state.useLowEffort };
+    };
+
+    let state = {
+      useStream: initialStream,
+      useStreamOptions: initialStream,
+      useLowEffort: wantsLowEffort,
     };
 
     let result;
     try {
-      try {
-        result = await executeCompletion(wantsLowEffort);
-      } catch (error) {
-        // Gracefully retry without reasoning_effort if upstream/provider rejects it with HTTP 400.
-        if (wantsLowEffort && error instanceof ProbeError && error.httpStatus === 400) {
-          result = await executeCompletion(false);
-        } else {
+      while (true) {
+        try {
+          result = await executeCompletion(state);
+          break;
+        } catch (error) {
+          if (error instanceof ProbeError && error.httpStatus === 400) {
+            const nextState = nextGateway400State(state, error.message);
+            if (nextState) {
+              state = nextState;
+              continue;
+            }
+          }
           throw error;
         }
       }
-      if (result.data?.error || !result.data?.choices?.[0]) {
+      if (!result.streamed && (result.data?.error || !result.data?.choices?.[0])) {
+        throw new ProbeError('invalid_response');
+      }
+      if (result.streamed && !result.parsed?.sawEvent && !result.parsed?.text) {
         throw new ProbeError('invalid_response');
       }
     } catch (error) {
@@ -516,16 +1115,37 @@ export function createGateway({
       throw error;
     }
 
-    const { data, latencyMs, usedLowEffort } = result;
-    const choice = data.choices[0];
-    if (choice?.message?.refusal) throw new ProbeError('invalid_sample');
-    const text = extractChatText(choice);
-    if (!text || text.length > 32_000) throw new ProbeError('invalid_sample');
-    if (choice.finish_reason && !['stop', 'end_turn', 'length'].includes(choice.finish_reason)) {
-      throw new ProbeError('invalid_sample');
+    const { latencyMs, ttftMs, usedLowEffort, truncatedStream, streamed } = result;
+    let text = '';
+    let responseId = null;
+    let responseModel = null;
+    let usage;
+
+    if (streamed) {
+      const parsed = result.parsed;
+      if (parsed.refusal) throw new ProbeError('invalid_sample');
+      text = parsed.text;
+      if (!text || text.length > 32_000) throw new ProbeError('invalid_sample');
+      if (parsed.finishReason && !['stop', 'end_turn', 'length'].includes(parsed.finishReason)) {
+        throw new ProbeError('invalid_sample');
+      }
+      responseId = typeof parsed.responseId === 'string' && parsed.responseId ? parsed.responseId : null;
+      responseModel = typeof parsed.responseModel === 'string' && parsed.responseModel ? parsed.responseModel : null;
+      usage = extractUsage({ usage: parsed.usage });
+    } else {
+      const { data } = result;
+      const choice = data.choices[0];
+      if (choice?.message?.refusal) throw new ProbeError('invalid_sample');
+      text = extractChatText(choice);
+      if (!text || text.length > 32_000) throw new ProbeError('invalid_sample');
+      if (choice.finish_reason && !['stop', 'end_turn', 'length'].includes(choice.finish_reason)) {
+        throw new ProbeError('invalid_sample');
+      }
+      responseId = typeof data.id === 'string' && data.id ? data.id : null;
+      responseModel = typeof data.model === 'string' && data.model ? data.model : null;
+      usage = extractUsage(data);
     }
 
-    const usage = extractUsage(data);
     const tokensPerSec =
       usage.completionTokens && latencyMs > 0
         ? Math.round((usage.completionTokens / (latencyMs / 1000)) * 10) / 10
@@ -533,10 +1153,10 @@ export function createGateway({
 
     let routeVerified = false;
     let routeDetail = null;
-    if (cursor && typeof data.id === 'string' && data.id && data.id.length <= 256) {
+    if (cursor && typeof responseId === 'string' && responseId && responseId.length <= 256) {
       try {
         const trace = await readTrace(cursor.seq, signal);
-        const byResponse = trace.routes.filter(route => route.responseId === data.id && route.seq > cursor.seq);
+        const byResponse = trace.routes.filter(route => route.responseId === responseId && route.seq > cursor.seq);
         const matching = byResponse.length
           ? byResponse
           : trace.routes.filter(route => route.session === session && route.seq > cursor.seq);
@@ -559,14 +1179,16 @@ export function createGateway({
 
     return {
       text,
-      responseId: typeof data.id === 'string' ? data.id : null,
-      responseModel: typeof data.model === 'string' ? data.model : null,
+      responseId,
+      responseModel,
       httpStatus: 200,
       latencyMs,
-      ttftMs: latencyMs,
+      ttftMs: ttftMs ?? latencyMs,
       ...usage,
       tokensPerSec,
       usedLowEffort,
+      truncatedStream: Boolean(truncatedStream),
+      streamed: Boolean(streamed),
       routeVerified,
       routeDetail,
     };

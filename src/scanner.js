@@ -198,6 +198,44 @@ function classifyLimitError(error) {
   return null;
 }
 
+const RETRYABLE_ROUND_CODES = new Set([
+  'timeout',
+  'gateway_unavailable',
+  'upstream_error',
+  'invalid_sample',
+  'invalid_response',
+]);
+
+function isRetryableRoundError(error) {
+  if (!(error instanceof ProbeError)) return false;
+  if (error.code === 'cancelled') return false;
+  if (classifyLimitError(error)) return false;
+  if (
+    ['forbidden', 'invalid_selection', 'invalid_url', 'invalid_request'].includes(error.code) ||
+    (error.httpStatus && [400, 401, 402, 403, 404, 405, 415, 422, 429].includes(error.httpStatus))
+  ) {
+    return false;
+  }
+  if (error.httpStatus && error.httpStatus >= 500) return true;
+  return RETRYABLE_ROUND_CODES.has(error.code);
+}
+
+function countValidIntegers(text, engines) {
+  if (typeof engines?.parseIntegers === 'function') {
+    return engines.parseIntegers(text).length;
+  }
+  const matches = String(text ?? '').match(/\b\d+\b/g);
+  return matches ? matches.length : 0;
+}
+
+function minimumNumbersForPrompt(promptItem, protocol) {
+  if (Number.isFinite(promptItem?.minimumNumbers) && promptItem.minimumNumbers > 0) {
+    return promptItem.minimumNumbers;
+  }
+  if (protocol === 'adaptive128') return 80;
+  return Math.max(80, Math.ceil(Number(promptItem?.expectedCount ?? 300) * 0.55));
+}
+
 function shortModelLabel(model) {
   if (typeof model !== 'string' || !model) return '';
   const tail = model.includes('/') ? model.split('/').slice(1).join('/') : model;
@@ -282,10 +320,14 @@ export function createScanner({
   aliasSyncer = createMagpieAliasSyncer(),
   dataDir = '',
   adminKeyPath = null,
-  pluginVersion = '1.0.0',
+  pluginVersion = '1.0.1',
   gatewayVersion = null,
   now = Date.now,
   sleep = defaultSleep,
+  maxRoundRetries = 1,
+  retryDelayMs = 600,
+  roundConcurrency = null,
+  roundStaggerMs = null,
 }) {
   const resolvedAdminKeyPath = adminKeyPath || (dataDir ? join(dataDir, 'admin-key') : null);
   let active = null;
@@ -1152,102 +1194,387 @@ export function createScanner({
     }
   }
 
+  function resolveRoundConcurrency(source) {
+    if (Number.isSafeInteger(roundConcurrency) && roundConcurrency >= 1) return roundConcurrency;
+    if (roundConcurrency && typeof roundConcurrency === 'object') {
+      const value = source === 'magpie' ? roundConcurrency.magpie : roundConcurrency.external;
+      if (Number.isSafeInteger(value) && value >= 1) return value;
+    }
+    return source === 'magpie' ? 2 : 3;
+  }
+
+  function resolveRoundStaggerMs(source) {
+    if (Number.isSafeInteger(roundStaggerMs) && roundStaggerMs >= 0) return roundStaggerMs;
+    if (roundStaggerMs && typeof roundStaggerMs === 'object') {
+      const value = source === 'magpie' ? roundStaggerMs.magpie : roundStaggerMs.external;
+      if (Number.isSafeInteger(value) && value >= 0) return value;
+    }
+    return source === 'magpie' ? 300 : 200;
+  }
+
   async function inspectTarget(target, { engineMode, protocol, tokenizerProbe, skipRateLimited = true, signal, updateLane, externalKey }) {
     const plan = await engines.generateChallenges({ engineMode, protocol });
     const initialPrompts = plan.prompts ?? [];
-    const replies = [];
-    const roundTelemetry = [];
+    const effMaxRetries = Number.isSafeInteger(maxRoundRetries) && maxRoundRetries >= 0 ? maxRoundRetries : 1;
+    const effRetryDelayMs = Number.isSafeInteger(retryDelayMs) && retryDelayMs >= 0 ? retryDelayMs : 600;
 
-    let totalLatencyMs = 0;
-    let totalTtftMs = 0;
-    let ttftCount = 0;
-    let promptTokens = 0;
-    let completionTokens = 0;
-    let totalTokens = 0;
-    let hasTokens = false;
-    let routeChecked = false;
-    let allRoutesVerified = true;
-    let lastHttpStatus = null;
-    let lastResponseModel = null;
-    let detectedProtocol = target.source === 'magpie' ? 'magpie_chat' : null;
-    let modelNameMismatch = false;
+    const roundAbort = new AbortController();
+    const onParentAbort = () => roundAbort.abort();
+    if (signal?.aborted) roundAbort.abort();
+    else signal?.addEventListener('abort', onParentAbort, { once: true });
 
-    const executeOneRound = async (promptItem, roundIndex, totalRounds) => {
-      updateLane({ round: roundIndex, totalRounds, phase: 'requesting' });
-      let res;
-      if (target.source === 'magpie') {
-        res = await runMagpieChallenge(target, promptItem, signal, { skipRateLimited });
-        updateLane({ round: roundIndex, totalRounds, phase: 'verifying_route' });
-        routeChecked = true;
-        if (!res.routeVerified) allRoutesVerified = false;
-      } else {
-        res = await externalClient.probe({
-          baseUrl: target.baseUrl,
-          apiKey: externalKey,
-          protocol: target.externalProtocol || 'auto',
-          headers: target.headers,
-          model: target.model,
-          prompt: promptItem.prompt,
-          maxTokens: 4096,
-          signal,
+    let validCount = 0;
+    let completedRounds = 0;
+    let limitAbortError = null;
+
+    const executeRoundWithRetry = async (promptItem, roundIndex, totalRounds, roundSignal) => {
+      const minNumbers = minimumNumbersForPrompt(promptItem, protocol);
+      const maxAttempts = 1 + effMaxRetries;
+      let bestLowInt = null;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (roundSignal.aborted) {
+          return {
+            ok: false,
+            valid: false,
+            round: roundIndex,
+            abortedBySibling: !signal?.aborted && Boolean(limitAbortError),
+            error: new ProbeError('cancelled'),
+            code: 'cancelled',
+            httpStatus: null,
+            limitKind: null,
+            attempts: attempt,
+          };
+        }
+
+        updateLane({
+          round: Math.min(totalRounds, Math.max(roundIndex, completedRounds + 1)),
+          totalRounds,
+          phase: attempt > 1 ? 'retrying' : 'requesting',
         });
-        if (res.detectedProtocol) detectedProtocol = res.detectedProtocol;
-        if (res.modelNameMismatch) modelNameMismatch = true;
+
+        try {
+          let res;
+          if (target.source === 'magpie') {
+            res = await runMagpieChallenge(target, promptItem, roundSignal, { skipRateLimited });
+            updateLane({
+              round: Math.min(totalRounds, Math.max(roundIndex, completedRounds + 1)),
+              totalRounds,
+              phase: 'verifying_route',
+            });
+          } else {
+            res = await externalClient.probe({
+              baseUrl: target.baseUrl,
+              apiKey: externalKey,
+              protocol: target.externalProtocol || 'auto',
+              headers: target.headers,
+              model: target.model,
+              prompt: promptItem.prompt,
+              maxTokens: 4096,
+              signal: roundSignal,
+            });
+          }
+
+          const parsedCount = countValidIntegers(res.text, engines);
+          const accepted = parsedCount >= minNumbers;
+          const outcome = {
+            ok: true,
+            valid: accepted,
+            round: roundIndex,
+            reply: {
+              round: roundIndex,
+              language: promptItem.language,
+              expectedCount: promptItem.expectedCount,
+              expected_count: promptItem.expectedCount,
+              text: res.text,
+            },
+            telemetry: {
+              round: roundIndex,
+              language: promptItem.language,
+              expectedCount: promptItem.expectedCount,
+              minimumNumbers: minNumbers,
+              parsedCount,
+              accepted,
+              latencyMs: res.latencyMs ?? null,
+              ttftMs: res.ttftMs ?? null,
+              httpStatus: res.httpStatus ?? 200,
+              responseId: res.responseId ?? null,
+              responseModel: res.responseModel ?? null,
+              routeVerified: target.source === 'magpie' ? Boolean(res.routeVerified) : null,
+              routeDetail: res.routeDetail ?? null,
+              usedLowEffort: res.usedLowEffort ?? false,
+              truncatedStream: Boolean(res.truncatedStream),
+              attempts: attempt,
+              retried: attempt > 1,
+              promptTokens: res.promptTokens ?? null,
+              completionTokens: res.completionTokens ?? null,
+              totalTokens: res.totalTokens ?? null,
+            },
+            meta: {
+              httpStatus: res.httpStatus ?? 200,
+              responseModel: res.responseModel ?? null,
+              detectedProtocol: res.detectedProtocol ?? null,
+              modelNameMismatch: Boolean(res.modelNameMismatch),
+              routeChecked: target.source === 'magpie',
+              routeVerified: target.source === 'magpie' ? Boolean(res.routeVerified) : null,
+              latencyMs: res.latencyMs ?? 0,
+              ttftMs: Number.isFinite(res.ttftMs) ? res.ttftMs : null,
+              promptTokens: Number.isFinite(res.promptTokens) ? res.promptTokens : null,
+              completionTokens: Number.isFinite(res.completionTokens) ? res.completionTokens : null,
+              totalTokens: Number.isFinite(res.totalTokens) ? res.totalTokens : null,
+            },
+          };
+
+          if (accepted) {
+            validCount += 1;
+            completedRounds += 1;
+            return outcome;
+          }
+
+          if (!bestLowInt || parsedCount > bestLowInt.telemetry.parsedCount) {
+            bestLowInt = outcome;
+          }
+
+          if (attempt < maxAttempts && !roundSignal.aborted) {
+            try {
+              if (effRetryDelayMs > 0) await sleep(effRetryDelayMs, roundSignal);
+            } catch {
+              // Aborted during retry backoff; loop check handles cancellation cleanly.
+            }
+            if (!roundSignal.aborted) continue;
+          }
+
+          completedRounds += 1;
+          bestLowInt.telemetry.attempts = attempt;
+          bestLowInt.telemetry.retried = attempt > 1;
+          return bestLowInt;
+        } catch (error) {
+          const code = errorCode(error);
+          if (signal?.aborted || (code === 'cancelled' && roundSignal.aborted)) {
+            return {
+              ok: false,
+              valid: false,
+              round: roundIndex,
+              abortedBySibling: !signal?.aborted && Boolean(limitAbortError),
+              error,
+              code: 'cancelled',
+              httpStatus: null,
+              limitKind: null,
+              attempts: attempt,
+            };
+          }
+
+          const limitKind = classifyLimitError(error);
+          if (limitKind) {
+            if (skipRateLimited && validCount === 0) {
+              limitAbortError = limitAbortError || error;
+              roundAbort.abort();
+            }
+            completedRounds += 1;
+            return {
+              ok: false,
+              valid: false,
+              round: roundIndex,
+              abortedBySibling: false,
+              error,
+              code: limitKind,
+              httpStatus: error instanceof ProbeError ? error.httpStatus ?? null : null,
+              limitKind,
+              attempts: attempt,
+            };
+          }
+
+          if (attempt < maxAttempts && isRetryableRoundError(error) && !roundSignal.aborted) {
+            try {
+              if (effRetryDelayMs > 0) await sleep(effRetryDelayMs, roundSignal);
+            } catch {
+              // Aborted during retry backoff.
+            }
+            if (!roundSignal.aborted) continue;
+          }
+
+          completedRounds += 1;
+          return {
+            ok: false,
+            valid: false,
+            round: roundIndex,
+            abortedBySibling: false,
+            error,
+            code,
+            httpStatus: error instanceof ProbeError ? error.httpStatus ?? null : null,
+            limitKind: null,
+            attempts: attempt,
+          };
+        }
       }
 
-      lastHttpStatus = res.httpStatus ?? 200;
-      if (res.responseModel) lastResponseModel = res.responseModel;
-      totalLatencyMs += res.latencyMs ?? 0;
-      if (Number.isFinite(res.ttftMs)) {
-        totalTtftMs += res.ttftMs;
-        ttftCount += 1;
-      }
-      if (Number.isFinite(res.promptTokens)) {
-        promptTokens += res.promptTokens;
-        hasTokens = true;
-      }
-      if (Number.isFinite(res.completionTokens)) {
-        completionTokens += res.completionTokens;
-        hasTokens = true;
-      }
-      if (Number.isFinite(res.totalTokens)) {
-        totalTokens += res.totalTokens;
-        hasTokens = true;
+      completedRounds += 1;
+      return bestLowInt ?? {
+        ok: false,
+        valid: false,
+        round: roundIndex,
+        abortedBySibling: false,
+        error: new ProbeError('internal_error'),
+        code: 'internal_error',
+        httpStatus: null,
+        limitKind: null,
+        attempts: maxAttempts,
+      };
+    };
+
+    const aggregateMetrics = resultsList => {
+      let totalLatencyMs = 0;
+      let totalTtftMs = 0;
+      let ttftCount = 0;
+      let promptTokens = 0;
+      let completionTokens = 0;
+      let totalTokens = 0;
+      let hasTokens = false;
+      let routeChecked = false;
+      let allRoutesVerified = true;
+      let lastHttpStatus = null;
+      let lastResponseModel = null;
+      let detectedProtocol = target.source === 'magpie' ? 'magpie_chat' : null;
+      let modelNameMismatch = false;
+
+      for (const item of resultsList) {
+        const m = item?.meta;
+        if (!m) continue;
+        if (m.routeChecked) {
+          routeChecked = true;
+          if (!m.routeVerified) allRoutesVerified = false;
+        }
+        if (m.detectedProtocol) detectedProtocol = m.detectedProtocol;
+        if (m.modelNameMismatch) modelNameMismatch = true;
+        if (m.httpStatus !== null && m.httpStatus !== undefined) lastHttpStatus = m.httpStatus;
+        if (m.responseModel) lastResponseModel = m.responseModel;
+        totalLatencyMs += m.latencyMs ?? 0;
+        if (Number.isFinite(m.ttftMs)) {
+          totalTtftMs += m.ttftMs;
+          ttftCount += 1;
+        }
+        if (Number.isFinite(m.promptTokens)) {
+          promptTokens += m.promptTokens;
+          hasTokens = true;
+        }
+        if (Number.isFinite(m.completionTokens)) {
+          completionTokens += m.completionTokens;
+          hasTokens = true;
+        }
+        if (Number.isFinite(m.totalTokens)) {
+          totalTokens += m.totalTokens;
+          hasTokens = true;
+        }
       }
 
-      const parsedCount = typeof engines.parseIntegers === 'function' ? engines.parseIntegers(res.text).length : null;
-      replies.push({
-        round: roundIndex,
-        language: promptItem.language,
-        expectedCount: promptItem.expectedCount,
-        expected_count: promptItem.expectedCount,
-        text: res.text,
-      });
-      roundTelemetry.push({
-        round: roundIndex,
-        language: promptItem.language,
-        expectedCount: promptItem.expectedCount,
-        parsedCount,
-        latencyMs: res.latencyMs ?? null,
-        ttftMs: res.ttftMs ?? null,
-        httpStatus: res.httpStatus ?? 200,
-        responseId: res.responseId ?? null,
-        responseModel: res.responseModel ?? null,
-        routeVerified: target.source === 'magpie' ? Boolean(res.routeVerified) : null,
-        routeDetail: res.routeDetail ?? null,
-        usedLowEffort: res.usedLowEffort ?? false,
-        promptTokens: res.promptTokens ?? null,
-        completionTokens: res.completionTokens ?? null,
-        totalTokens: res.totalTokens ?? null,
-      });
+      return {
+        totalLatencyMs,
+        totalTtftMs,
+        ttftCount,
+        promptTokens,
+        completionTokens,
+        totalTokens,
+        hasTokens,
+        routeChecked,
+        allRoutesVerified,
+        lastHttpStatus,
+        lastResponseModel,
+        detectedProtocol,
+        modelNameMismatch,
+      };
     };
 
     try {
-      for (let i = 0; i < initialPrompts.length; i++) {
-        await executeOneRound(initialPrompts[i], i + 1, initialPrompts.length);
+      const totalInitial = initialPrompts.length;
+      const roundResults = new Array(totalInitial);
+
+      if (totalInitial <= 1) {
+        if (totalInitial === 1) {
+          roundResults[0] = await executeRoundWithRetry(initialPrompts[0], 1, 1, roundAbort.signal);
+        }
+      } else {
+        const effConc = Math.min(totalInitial, resolveRoundConcurrency(target.source));
+        const effStagger = resolveRoundStaggerMs(target.source);
+        if (effConc <= 1) {
+          for (let i = 0; i < totalInitial; i++) {
+            if (roundAbort.signal.aborted) break;
+            roundResults[i] = await executeRoundWithRetry(initialPrompts[i], i + 1, totalInitial, roundAbort.signal);
+          }
+        } else {
+          let nextIdx = 0;
+          await Promise.all(
+            Array.from({ length: effConc }, async (_, workerIdx) => {
+              if (workerIdx > 0 && effStagger > 0) {
+                try {
+                  await sleep(workerIdx * effStagger, roundAbort.signal);
+                } catch {
+                  return;
+                }
+              }
+              while (!roundAbort.signal.aborted) {
+                const idx = nextIdx++;
+                if (idx >= totalInitial) break;
+                roundResults[idx] = await executeRoundWithRetry(
+                  initialPrompts[idx],
+                  idx + 1,
+                  totalInitial,
+                  roundAbort.signal,
+                );
+              }
+            }),
+          );
+        }
       }
 
-      updateLane({ round: replies.length, totalRounds: replies.length, phase: 'scoring' });
+      if (signal?.aborted) {
+        return { status: 'cancelled', reason: 'cancelled', summaryZh: '已停止' };
+      }
+
+      const settled = roundResults.filter(Boolean).sort((a, b) => a.round - b.round);
+      const validResults = settled.filter(r => r.ok && r.valid);
+      const lowIntResults = settled.filter(r => r.ok && !r.valid);
+      const errorResults = settled.filter(r => !r.ok);
+
+      // If zero valid rounds exist and either 429/quota aborted or all rounds failed with errors -> return skipped/failed.
+      if (validResults.length === 0) {
+        if (limitAbortError && skipRateLimited) {
+          throw limitAbortError;
+        }
+        const limitErrResult = skipRateLimited ? errorResults.find(r => r.limitKind) : null;
+        if (limitErrResult) {
+          throw limitErrResult.error;
+        }
+        if (lowIntResults.length === 0) {
+          const primaryErr =
+            errorResults.find(r => !r.abortedBySibling)?.error ??
+            errorResults[0]?.error ??
+            new ProbeError('internal_error');
+          throw primaryErr;
+        }
+      }
+
+      const activeResults = validResults.length > 0 ? [...validResults] : [...lowIntResults];
+      const failedRounds = [];
+      for (const r of errorResults) {
+        if (!r.abortedBySibling) {
+          failedRounds.push({ round: r.round, code: r.code, httpStatus: r.httpStatus });
+        }
+      }
+      if (validResults.length > 0) {
+        for (const r of lowIntResults) {
+          failedRounds.push({ round: r.round, code: 'invalid_sample', httpStatus: r.meta.httpStatus });
+        }
+      }
+      failedRounds.sort((a, b) => a.round - b.round);
+
+      let plannedRounds = totalInitial;
+      const telemetryItems = (validResults.length > 0 ? [...validResults, ...lowIntResults] : [...lowIntResults]).sort(
+        (a, b) => a.round - b.round,
+      );
+      const replies = activeResults.map(r => r.reply);
+      const roundTelemetry = telemetryItems.map(r => r.telemetry);
+
+      updateLane({ round: replies.length, totalRounds: Math.max(plannedRounds, replies.length), phase: 'scoring' });
       let scored = engines.scoreReplies({
         replies,
         expectedModel: target.expected,
@@ -1258,21 +1585,44 @@ export function createScanner({
 
       // ModelDial adaptive128 automatic round 2 follow-up when recommended.
       const followUp = scored?.followUpPrompt ?? plan.followUpPrompt;
-      if (scored?.needsFollowUp && protocol === 'adaptive128' && followUp && !signal.aborted) {
-        await executeOneRound(followUp, replies.length + 1, replies.length + 1);
-        updateLane({ round: replies.length, totalRounds: replies.length, phase: 'scoring' });
-        scored = engines.scoreReplies({
-          replies,
-          expectedModel: target.expected,
-          engineMode,
-          protocol,
-          endpoint: target.source === 'external' ? target.baseUrl : undefined,
-        });
+      if (validResults.length > 0 && scored?.needsFollowUp && protocol === 'adaptive128' && followUp && !signal?.aborted) {
+        const followRoundIdx = replies.length + 1;
+        plannedRounds = followRoundIdx;
+        const followRes = await executeRoundWithRetry(followUp, followRoundIdx, followRoundIdx, roundAbort.signal);
+        if (signal?.aborted) {
+          return { status: 'cancelled', reason: 'cancelled', summaryZh: '已停止' };
+        }
+        if (followRes.ok && followRes.valid) {
+          validResults.push(followRes);
+          activeResults.push(followRes);
+          replies.push(followRes.reply);
+          roundTelemetry.push(followRes.telemetry);
+          replies.sort((a, b) => a.round - b.round);
+          roundTelemetry.sort((a, b) => a.round - b.round);
+          updateLane({ round: replies.length, totalRounds: replies.length, phase: 'scoring' });
+          scored = engines.scoreReplies({
+            replies,
+            expectedModel: target.expected,
+            engineMode,
+            protocol,
+            endpoint: target.source === 'external' ? target.baseUrl : undefined,
+          });
+        } else if (followRes.ok && !followRes.valid) {
+          roundTelemetry.push(followRes.telemetry);
+          roundTelemetry.sort((a, b) => a.round - b.round);
+          failedRounds.push({ round: followRes.round, code: 'invalid_sample', httpStatus: followRes.meta.httpStatus });
+          failedRounds.sort((a, b) => a.round - b.round);
+        } else {
+          failedRounds.push({ round: followRes.round, code: followRes.code, httpStatus: followRes.httpStatus });
+          failedRounds.sort((a, b) => a.round - b.round);
+        }
       }
 
+      const metrics = aggregateMetrics(activeResults);
+
       let tokenizerResult = null;
-      if (tokenizerProbe && !signal.aborted) {
-        const usageFormat = usageFormatForProtocol(detectedProtocol);
+      if (tokenizerProbe && !signal?.aborted) {
+        const usageFormat = usageFormatForProtocol(metrics.detectedProtocol);
         tokenizerResult = await runTokenizerProbes({
           expectedModel: target.expected,
           usageFormat,
@@ -1284,7 +1634,7 @@ export function createScanner({
               : externalClient.probeTokenizer({
                   baseUrl: target.baseUrl,
                   apiKey: externalKey,
-                  protocol: detectedProtocol || target.externalProtocol || 'auto',
+                  protocol: metrics.detectedProtocol || target.externalProtocol || 'auto',
                   headers: target.headers,
                   model: target.model,
                   prompt,
@@ -1304,44 +1654,60 @@ export function createScanner({
         }
       }
 
-      const avgLatencyMs = replies.length ? Math.round(totalLatencyMs / replies.length) : 0;
-      const avgTtftMs = ttftCount ? Math.round(totalTtftMs / ttftCount) : null;
+      const avgLatencyMs = activeResults.length ? Math.round(metrics.totalLatencyMs / activeResults.length) : 0;
+      const avgTtftMs = metrics.ttftCount ? Math.round(metrics.totalTtftMs / metrics.ttftCount) : null;
       const tokensPerSec =
-        hasTokens && completionTokens > 0 && totalLatencyMs > 0
-          ? Math.round((completionTokens / (totalLatencyMs / 1000)) * 10) / 10
+        metrics.hasTokens && metrics.completionTokens > 0 && metrics.totalLatencyMs > 0
+          ? Math.round((metrics.completionTokens / (metrics.totalLatencyMs / 1000)) * 10) / 10
           : null;
 
       let status = normalizeStatus(scored?.status ?? scored?.ensemble?.verdict ?? 'review');
       let reason = scored?.reason ?? null;
       let summaryZh = scored?.summaryZh ?? scored?.ensemble?.summaryZh ?? '';
 
-      if (routeChecked && !allRoutesVerified) {
+      if (metrics.routeChecked && !metrics.allRoutesVerified) {
         status = 'review';
         reason = 'route_unverified';
         summaryZh = `路由未命中目标号${summaryZh ? ` · ${summaryZh}` : ''}`;
-      } else if (modelNameMismatch && lastResponseModel) {
-        summaryZh = `${summaryZh}${summaryZh ? ' · ' : ''}⚠ 返回模型 ${lastResponseModel}`;
+      } else if (metrics.modelNameMismatch && metrics.lastResponseModel) {
+        summaryZh = `${summaryZh}${summaryZh ? ' · ' : ''}⚠ 返回模型 ${metrics.lastResponseModel}`;
+      }
+
+      const partialRounds =
+        validResults.length >= 1 && failedRounds.length > 0
+          ? {
+              collected: validResults.length,
+              planned: plannedRounds,
+              failedCount: failedRounds.length,
+              failedRounds,
+            }
+          : null;
+
+      if (partialRounds) {
+        const allTimedOut = partialRounds.failedRounds.every(f => f.code === 'timeout');
+        summaryZh = `${summaryZh}（${partialRounds.collected}/${partialRounds.planned} 轮有效，${partialRounds.failedCount} 轮${allTimedOut ? '超时' : '失败'}）`;
       }
 
       return {
         status,
         reason,
-        responseModel: lastResponseModel,
-        modelNameMismatch,
-        detectedProtocol,
-        httpStatus: lastHttpStatus,
-        routeVerified: routeChecked ? allRoutesVerified : null,
+        responseModel: metrics.lastResponseModel,
+        modelNameMismatch: metrics.modelNameMismatch,
+        detectedProtocol: metrics.detectedProtocol,
+        httpStatus: metrics.lastHttpStatus,
+        routeVerified: metrics.routeChecked ? metrics.allRoutesVerified : null,
         latencyMs: avgLatencyMs,
         ttftMs: avgTtftMs,
-        promptTokens: hasTokens ? promptTokens : null,
-        completionTokens: hasTokens ? completionTokens : null,
-        totalTokens: hasTokens ? (totalTokens || promptTokens + completionTokens) : null,
+        promptTokens: metrics.hasTokens ? metrics.promptTokens : null,
+        completionTokens: metrics.hasTokens ? metrics.completionTokens : null,
+        totalTokens: metrics.hasTokens ? (metrics.totalTokens || metrics.promptTokens + metrics.completionTokens) : null,
         tokensPerSec,
         summaryZh: redactSecrets(summaryZh),
         evidence: {
           engineMode,
           protocol,
           rounds: roundTelemetry,
+          ...(partialRounds ? { partialRounds } : {}),
           modeldial: scored?.modeldial ?? null,
           dubias: scored?.dubias ?? null,
           modeltrace: scored?.modeltrace ?? null,
@@ -1351,27 +1717,27 @@ export function createScanner({
       };
     } catch (error) {
       const code = errorCode(error);
-      if (code === 'cancelled' || signal.aborted) {
+      if (code === 'cancelled' || signal?.aborted) {
         return { status: 'cancelled', reason: 'cancelled', summaryZh: '已停止' };
       }
       const httpStatus = error instanceof ProbeError ? error.httpStatus ?? null : null;
       const limitKind = classifyLimitError(error);
+      const detectedProtocol = target.source === 'magpie' ? 'magpie_chat' : null;
       if (limitKind && skipRateLimited) {
         return {
           status: 'skipped',
           reason: limitKind,
           httpStatus,
           detectedProtocol,
-          responseModel: lastResponseModel,
-          modelNameMismatch,
-          routeVerified: routeChecked ? allRoutesVerified : null,
-          latencyMs: totalLatencyMs || null,
-          ttftMs: ttftCount ? Math.round(totalTtftMs / ttftCount) : null,
-          promptTokens: hasTokens ? promptTokens : null,
-          completionTokens: hasTokens ? completionTokens : null,
-          totalTokens: hasTokens ? totalTokens : null,
+          responseModel: null,
+          modelNameMismatch: false,
+          routeVerified: null,
+          latencyMs: null,
+          ttftMs: null,
+          promptTokens: null,
+          completionTokens: null,
+          totalTokens: null,
           summaryZh: limitKind === 'quota_exhausted' ? '已跳过 · 额度达限' : '已跳过 · 限流 (429)',
-          evidence: roundTelemetry.length ? { engineMode, protocol, rounds: roundTelemetry } : undefined,
         };
       }
       const reason = httpStatus ? `http_${httpStatus}` : code;
@@ -1380,17 +1746,18 @@ export function createScanner({
         reason,
         httpStatus,
         detectedProtocol,
-        responseModel: lastResponseModel,
-        modelNameMismatch,
-        routeVerified: routeChecked ? allRoutesVerified : null,
-        latencyMs: totalLatencyMs || null,
-        ttftMs: ttftCount ? Math.round(totalTtftMs / ttftCount) : null,
-        promptTokens: hasTokens ? promptTokens : null,
-        completionTokens: hasTokens ? completionTokens : null,
-        totalTokens: hasTokens ? totalTokens : null,
+        responseModel: null,
+        modelNameMismatch: false,
+        routeVerified: null,
+        latencyMs: null,
+        ttftMs: null,
+        promptTokens: null,
+        completionTokens: null,
+        totalTokens: null,
         summaryZh: summarizeProbeErrorZh(code, httpStatus),
-        evidence: roundTelemetry.length ? { engineMode, protocol, rounds: roundTelemetry } : undefined,
       };
+    } finally {
+      signal?.removeEventListener('abort', onParentAbort);
     }
   }
 

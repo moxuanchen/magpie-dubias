@@ -95,7 +95,353 @@ function resolveProxyUrl(targetUrl) {
   return process.env.HTTP_PROXY || process.env.http_proxy || process.env.ALL_PROXY || process.env.all_proxy || '';
 }
 
-function httpViaProxy({ url, method, headers, body, proxyUrl, timeout, signal }) {
+function countIntegersQuick(text) {
+  if (typeof text !== 'string' || !text) return 0;
+  const matches = text.match(/\b\d+\b/g);
+  return matches ? matches.length : 0;
+}
+
+function isLikelySsePrefix(trimmed) {
+  return trimmed.startsWith('data:') || trimmed.startsWith('event:') || trimmed.startsWith(':');
+}
+
+function isLikelyReasoningModel(model) {
+  const m = String(model ?? '').trim().toLowerCase().replace(/^.*\//, '');
+  if (!m) return false;
+  return /^(o[1-9]\b|o[1-9]-|gpt-[5-9]\b|gpt-[5-9][.-]|codex\b)|(-codex|-thinking|-reasoner|-astra\b|-sol\b|-luna\b|\bqwq\b|\bdeepseek-r1\b)/i.test(
+    m,
+  );
+}
+
+function extractChatDeltaContent(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter(item => item && (item.type === 'text' || typeof item.text === 'string') && typeof item.text === 'string')
+      .map(item => item.text)
+      .join('');
+  }
+  return '';
+}
+
+function classifyStreamError(errObj, defaultStatus) {
+  const msg =
+    typeof errObj === 'string'
+      ? errObj
+      : typeof errObj?.message === 'string'
+        ? errObj.message
+        : typeof errObj?.error?.message === 'string'
+          ? errObj.error.message
+          : '';
+  const status = Number.isInteger(errObj?.status)
+    ? errObj.status
+    : Number.isInteger(errObj?.code)
+      ? errObj.code
+      : defaultStatus;
+  const lower = `${msg} ${errObj?.type ?? ''} ${errObj?.code ?? ''}`.toLowerCase();
+  if (status === 429 || /rate.?limit|too many requests|throttl|overloaded/.test(lower)) {
+    return new ProbeError('rate_limited', 429, 2_000, msg || 'rate_limited');
+  }
+  if (status === 402 || /insufficient_quota|quota.*exceeded|out of quota|credit balance/.test(lower)) {
+    return new ProbeError('quota_exhausted', status ?? 402, undefined, msg || 'quota_exhausted');
+  }
+  if (status && status >= 500) {
+    return new ProbeError('upstream_error', status, undefined, msg || 'upstream_error');
+  }
+  return new ProbeError('invalid_response', status, undefined, msg || 'invalid_response');
+}
+
+function createProtocolSseAccumulator(protocol, startedAt) {
+  let lineBuffer = '';
+  let currentEvent = '';
+  let dataLines = [];
+  let responseId = null;
+  let responseModel = null;
+  let rawUsage = null;
+  const anthropicUsage = {};
+  let ttftMs = null;
+  let sawEvent = false;
+  let done = false;
+  let streamError = null;
+  const textParts = [];
+  const refusalParts = [];
+
+  const markTtft = () => {
+    if (ttftMs === null) ttftMs = Math.max(1, Date.now() - startedAt);
+  };
+
+  function handleOpenAIChat(obj) {
+    if (obj.error) {
+      streamError = obj.error;
+      return;
+    }
+    if (typeof obj.id === 'string' && obj.id) responseId = obj.id;
+    if (typeof obj.model === 'string' && obj.model) responseModel = obj.model;
+    if (obj.usage && typeof obj.usage === 'object') rawUsage = obj.usage;
+
+    const choice = Array.isArray(obj.choices) ? obj.choices[0] : null;
+    if (!choice) return;
+    const delta = choice.delta ?? choice.message ?? null;
+    if (delta && typeof delta === 'object') {
+      const piece = extractChatDeltaContent(delta.content);
+      if (piece) {
+        markTtft();
+        textParts.push(piece);
+      }
+      if (typeof delta.refusal === 'string' && delta.refusal) {
+        refusalParts.push(delta.refusal);
+      }
+    }
+  }
+
+  function handleOpenAIResponses(obj, eventName) {
+    const evtType = typeof obj.type === 'string' && obj.type ? obj.type : eventName;
+    if (evtType === 'error' || evtType === 'response.failed' || obj.error) {
+      streamError = obj.error ?? obj.response?.error ?? obj;
+      return;
+    }
+    const resp = obj.response && typeof obj.response === 'object' ? obj.response : null;
+    if (resp) {
+      if (typeof resp.id === 'string' && resp.id) responseId = resp.id;
+      if (typeof resp.model === 'string' && resp.model) responseModel = resp.model;
+      if (resp.usage && typeof resp.usage === 'object') rawUsage = resp.usage;
+    } else {
+      if (typeof obj.id === 'string' && obj.id && !responseId) responseId = obj.id;
+      if (typeof obj.model === 'string' && obj.model) responseModel = obj.model;
+      if (obj.usage && typeof obj.usage === 'object') rawUsage = obj.usage;
+    }
+
+    if (evtType === 'response.output_text.delta') {
+      const piece = typeof obj.delta === 'string' ? obj.delta : typeof obj.text === 'string' ? obj.text : '';
+      if (piece) {
+        markTtft();
+        textParts.push(piece);
+      }
+      return;
+    }
+
+    if (evtType === 'response.output_text.done') {
+      if (!textParts.length && typeof obj.text === 'string' && obj.text) {
+        markTtft();
+        textParts.push(obj.text);
+      }
+      return;
+    }
+
+    if (evtType === 'response.completed' || evtType === 'response.done' || evtType === 'response.incomplete') {
+      done = true;
+      const target = resp ?? obj;
+      if (!textParts.length) {
+        const fallback = parseOpenAIResponses(target);
+        if (fallback?.text) {
+          markTtft();
+          textParts.push(fallback.text);
+        }
+      }
+    }
+  }
+
+  function handleAnthropicMessages(obj, eventName) {
+    const evtType = typeof obj.type === 'string' && obj.type ? obj.type : eventName;
+    if (evtType === 'error' || obj.error) {
+      streamError = obj.error ?? obj;
+      return;
+    }
+    if (evtType === 'message_start') {
+      const msg = obj.message;
+      if (msg && typeof msg === 'object') {
+        if (typeof msg.id === 'string' && msg.id) responseId = msg.id;
+        if (typeof msg.model === 'string' && msg.model) responseModel = msg.model;
+        if (msg.usage && typeof msg.usage === 'object') {
+          Object.assign(anthropicUsage, msg.usage);
+        }
+      }
+      return;
+    }
+    if (evtType === 'content_block_start') {
+      if (obj.content_block?.type === 'text' && typeof obj.content_block?.text === 'string' && obj.content_block.text) {
+        markTtft();
+        textParts.push(obj.content_block.text);
+      }
+      return;
+    }
+    if (evtType === 'content_block_delta') {
+      const piece =
+        obj.delta?.type === 'text_delta' || typeof obj.delta?.text === 'string'
+          ? String(obj.delta?.text ?? '')
+          : '';
+      if (piece) {
+        markTtft();
+        textParts.push(piece);
+      }
+      return;
+    }
+    if (evtType === 'message_delta') {
+      if (obj.usage && typeof obj.usage === 'object') {
+        Object.assign(anthropicUsage, obj.usage);
+      }
+      return;
+    }
+    if (evtType === 'message_stop') {
+      done = true;
+    }
+  }
+
+  function dispatchEvent(eventName, payload) {
+    const trimmed = payload.trim();
+    if (!trimmed) return;
+    if (trimmed === '[DONE]') {
+      done = true;
+      sawEvent = true;
+      return;
+    }
+    let obj;
+    try {
+      obj = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (!obj || typeof obj !== 'object') return;
+    sawEvent = true;
+
+    if (protocol === 'anthropic_messages') {
+      handleAnthropicMessages(obj, eventName);
+    } else if (protocol === 'openai_responses') {
+      handleOpenAIResponses(obj, eventName);
+    } else {
+      handleOpenAIChat(obj);
+    }
+  }
+
+  function flushEvent() {
+    if (!dataLines.length) {
+      currentEvent = '';
+      return;
+    }
+    const payload = dataLines.join('\n');
+    const eventName = currentEvent;
+    dataLines = [];
+    currentEvent = '';
+    dispatchEvent(eventName, payload);
+  }
+
+  function processLine(rawLine) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line === '') {
+      flushEvent();
+      return;
+    }
+    if (line.startsWith(':')) return;
+    if (line.startsWith('event:')) {
+      if (dataLines.length) flushEvent();
+      currentEvent = (line[6] === ' ' ? line.slice(7) : line.slice(6)).trim();
+      return;
+    }
+    if (line.startsWith('data:')) {
+      const value = line[5] === ' ' ? line.slice(6) : line.slice(5);
+      if (dataLines.length) {
+        const pending = dataLines.join('\n').trim();
+        if (pending === '[DONE]') {
+          flushEvent();
+        } else if (pending.startsWith('{') && pending.endsWith('}')) {
+          try {
+            JSON.parse(pending);
+            flushEvent();
+          } catch {
+            // Multi-line JSON event still accumulating.
+          }
+        }
+      }
+      dataLines.push(value);
+    }
+  }
+
+  function push(chunkText) {
+    if (!chunkText) return;
+    lineBuffer += chunkText;
+    let idx;
+    while ((idx = lineBuffer.indexOf('\n')) !== -1) {
+      const line = lineBuffer.slice(0, idx);
+      lineBuffer = lineBuffer.slice(idx + 1);
+      processLine(line);
+    }
+  }
+
+  function finish() {
+    if (lineBuffer.length) {
+      processLine(lineBuffer);
+      lineBuffer = '';
+    }
+    flushEvent();
+  }
+
+  function getText() {
+    return textParts.join('');
+  }
+
+  function result() {
+    let usageObj = rawUsage;
+    let promptTokens = null;
+    let completionTokens = null;
+    let totalTokens = null;
+
+    if (protocol === 'anthropic_messages') {
+      usageObj = Object.keys(anthropicUsage).length ? { ...anthropicUsage } : null;
+      if (usageObj) {
+        promptTokens = Number.isFinite(usageObj.input_tokens) ? Number(usageObj.input_tokens) : null;
+        completionTokens = Number.isFinite(usageObj.output_tokens) ? Number(usageObj.output_tokens) : null;
+        totalTokens = promptTokens !== null && completionTokens !== null ? promptTokens + completionTokens : null;
+      }
+    } else if (usageObj && typeof usageObj === 'object') {
+      promptTokens = Number.isFinite(usageObj.prompt_tokens)
+        ? Number(usageObj.prompt_tokens)
+        : Number.isFinite(usageObj.input_tokens)
+          ? Number(usageObj.input_tokens)
+          : null;
+      completionTokens = Number.isFinite(usageObj.completion_tokens)
+        ? Number(usageObj.completion_tokens)
+        : Number.isFinite(usageObj.output_tokens)
+          ? Number(usageObj.output_tokens)
+          : null;
+      totalTokens = Number.isFinite(usageObj.total_tokens)
+        ? Number(usageObj.total_tokens)
+        : promptTokens !== null && completionTokens !== null
+          ? promptTokens + completionTokens
+          : null;
+    }
+
+    return {
+      text: textParts.join(''),
+      refusal: refusalParts.join(''),
+      responseModel,
+      responseId,
+      promptTokens,
+      completionTokens,
+      totalTokens,
+      usage: usageObj ?? null,
+      ttftMs,
+      sawEvent,
+      done,
+      streamError,
+    };
+  }
+
+  return { push, finish, getText, result };
+}
+
+function httpViaProxy({
+  url,
+  method,
+  headers,
+  body,
+  proxyUrl,
+  timeout = 120_000,
+  firstChunkTimeout = 45_000,
+  idleTimeout = 30_000,
+  signal,
+  protocol = null,
+  minPartialIntegers = 80,
+}) {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
     const proxy = new URL(proxyUrl);
@@ -110,45 +456,249 @@ function httpViaProxy({ url, method, headers, body, proxyUrl, timeout, signal })
     let settled = false;
     let activeReq = null;
     let activeSock = null;
+    let totalTimer = null;
+    let firstChunkTimer = null;
+    let idleTimer = null;
+
+    const startedAt = Date.now();
+    let mode = null;
+    let resStatus = 0;
+    let resHeaders = new Headers();
+    let sawFirstBytes = false;
+    let firstByteAt = null;
+    let decoder = null;
+    let sseAcc = null;
+
+    const clearTimers = () => {
+      if (totalTimer) {
+        clearTimeout(totalTimer);
+        totalTimer = null;
+      }
+      if (firstChunkTimer) {
+        clearTimeout(firstChunkTimer);
+        firstChunkTimer = null;
+      }
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    };
+
+    const destroyTransport = () => {
+      try { activeReq?.destroy(); } catch {}
+      try { activeSock?.destroy(); } catch {}
+    };
+
     const finish = (err, res) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearTimers();
       signal?.removeEventListener('abort', onAbort);
       if (err) reject(err);
       else resolve(res);
     };
+
+    const buildSseResult = truncatedStream => {
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      const parsed = sseAcc.result();
+      const rawTtft = parsed.ttftMs ?? (firstByteAt ? Math.max(1, firstByteAt - startedAt) : latencyMs);
+      return {
+        status: resStatus,
+        ok: true,
+        headers: resHeaders,
+        streamed: true,
+        truncatedStream: Boolean(truncatedStream),
+        parsed,
+        ttftMs: Math.max(1, Math.min(rawTtft, latencyMs)),
+        latencyMs,
+      };
+    };
+
+    const onWatchdogTimeout = reason => {
+      if (settled) return;
+      clearTimers();
+      destroyTransport();
+      if (mode === 'sse' && sseAcc && (reason === 'idle_timeout' || reason === 'total_timeout')) {
+        if (decoder) {
+          const tail = decoder.decode();
+          if (tail) sseAcc.push(tail);
+        }
+        sseAcc.finish();
+        if (countIntegersQuick(sseAcc.getText()) >= minPartialIntegers) {
+          finish(null, buildSseResult(true));
+          return;
+        }
+      }
+      finish(new ProbeError('timeout'));
+    };
+
+    const resetIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => onWatchdogTimeout('idle_timeout'), idleTimeout);
+    };
+
     const onAbort = () => {
-      try { activeReq?.destroy(); } catch {}
-      try { activeSock?.destroy(); } catch {}
+      destroyTransport();
       finish(new ProbeError('cancelled'));
     };
     if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => {
-      try { activeReq?.destroy(); } catch {}
-      try { activeSock?.destroy(); } catch {}
-      finish(new ProbeError('timeout'));
-    }, timeout);
 
-    const startedAt = Date.now();
+    totalTimer = setTimeout(() => onWatchdogTimeout('total_timeout'), timeout);
+    firstChunkTimer = setTimeout(() => onWatchdogTimeout('first_chunk_timeout'), Math.min(firstChunkTimeout, timeout));
+
     const readResponse = res => {
-      const ttftMs = Math.max(1, Date.now() - startedAt);
-      const chunks = [];
-      res.on('data', chunk => chunks.push(chunk));
+      resStatus = res.statusCode ?? 0;
+      const ok = resStatus >= 200 && resStatus < 300;
+      resHeaders = new Headers(
+        Object.entries(res.headers).flatMap(([k, v]) =>
+          Array.isArray(v) ? v.map(x => [k, x]) : v !== undefined ? [[k, String(v)]] : [],
+        ),
+      );
+      const contentType = String(resHeaders.get('content-type') || '').toLowerCase();
+
+      if (!ok || !protocol) {
+        if (firstChunkTimer) {
+          clearTimeout(firstChunkTimer);
+          firstChunkTimer = null;
+        }
+        const chunks = [];
+        res.on('data', chunk => {
+          if (!chunk || !chunk.length) return;
+          if (!sawFirstBytes) {
+            sawFirstBytes = true;
+            firstByteAt = Date.now();
+          }
+          resetIdleTimer();
+          chunks.push(chunk);
+        });
+        res.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          const latencyMs = Math.max(1, Date.now() - startedAt);
+          const rawTtft = firstByteAt ? Math.max(1, firstByteAt - startedAt) : latencyMs;
+          finish(null, {
+            status: resStatus,
+            ok,
+            headers: resHeaders,
+            streamed: false,
+            truncatedStream: false,
+            text: raw,
+            ttftMs: Math.max(1, Math.min(rawTtft, latencyMs)),
+            latencyMs,
+          });
+        });
+        res.on('error', () => finish(new ProbeError('gateway_unavailable')));
+        return;
+      }
+
+      decoder = new TextDecoder('utf-8');
+      sseAcc = createProtocolSseAccumulator(protocol, startedAt);
+      mode = contentType.includes('text/event-stream')
+        ? 'sse'
+        : contentType.includes('application/json')
+          ? 'json'
+          : null;
+      let pendingPrefix = '';
+      const rawChunks = [];
+
+      res.on('data', chunk => {
+        if (settled || !chunk || chunk.length === 0) return;
+        if (!sawFirstBytes) {
+          sawFirstBytes = true;
+          firstByteAt = Date.now();
+          if (firstChunkTimer) {
+            clearTimeout(firstChunkTimer);
+            firstChunkTimer = null;
+          }
+        }
+        resetIdleTimer();
+
+        const decoded = decoder.decode(chunk, { stream: true });
+        if (!decoded) return;
+
+        if (mode === null) {
+          pendingPrefix += decoded;
+          const trimmed = pendingPrefix.trimStart();
+          if (!trimmed) return;
+          if (trimmed[0] === '{' || trimmed[0] === '[') {
+            mode = 'json';
+            rawChunks.push(pendingPrefix);
+          } else if (isLikelySsePrefix(trimmed)) {
+            mode = 'sse';
+            sseAcc.push(pendingPrefix);
+          } else {
+            mode = 'json';
+            rawChunks.push(pendingPrefix);
+          }
+          pendingPrefix = '';
+        } else if (mode === 'sse') {
+          sseAcc.push(decoded);
+        } else {
+          rawChunks.push(decoded);
+        }
+      });
+
       res.on('end', () => {
-        const raw = Buffer.concat(chunks).toString('utf8');
+        if (settled) return;
+        const tail = decoder.decode();
+        if (mode === null) {
+          pendingPrefix += tail;
+          const trimmed = pendingPrefix.trimStart();
+          if (isLikelySsePrefix(trimmed)) {
+            mode = 'sse';
+            sseAcc.push(pendingPrefix);
+          } else {
+            mode = 'json';
+            rawChunks.push(pendingPrefix);
+          }
+        } else if (mode === 'sse') {
+          if (tail) sseAcc.push(tail);
+        } else if (tail) {
+          rawChunks.push(tail);
+        }
+
+        if (mode === 'sse') {
+          sseAcc.finish();
+          const parsed = sseAcc.result();
+          if (parsed.streamError) {
+            if (countIntegersQuick(parsed.text) >= minPartialIntegers) {
+              finish(null, buildSseResult(true));
+              return;
+            }
+            finish(classifyStreamError(parsed.streamError, resStatus));
+            return;
+          }
+          finish(null, buildSseResult(false));
+          return;
+        }
+
         const latencyMs = Math.max(1, Date.now() - startedAt);
+        const rawTtft = firstByteAt ? Math.max(1, firstByteAt - startedAt) : latencyMs;
         finish(null, {
-          status: res.statusCode ?? 0,
-          ok: (res.statusCode ?? 0) >= 200 && (res.statusCode ?? 0) < 300,
-          headers: new Headers(Object.entries(res.headers).flatMap(([k, v]) => (Array.isArray(v) ? v.map(x => [k, x]) : v !== undefined ? [[k, String(v)]] : []))),
-          text: raw,
-          ttftMs,
+          status: resStatus,
+          ok: true,
+          headers: resHeaders,
+          streamed: false,
+          truncatedStream: false,
+          text: rawChunks.join(''),
+          ttftMs: Math.max(1, Math.min(rawTtft, latencyMs)),
           latencyMs,
         });
       });
-      res.on('error', () => finish(new ProbeError('gateway_unavailable')));
+
+      res.on('error', () => {
+        if (settled) return;
+        if (mode === 'sse' && sseAcc && !signal?.aborted) {
+          const tail = decoder ? decoder.decode() : '';
+          if (tail) sseAcc.push(tail);
+          sseAcc.finish();
+          if (countIntegersQuick(sseAcc.getText()) >= minPartialIntegers) {
+            finish(null, buildSseResult(true));
+            return;
+          }
+        }
+        finish(new ProbeError('gateway_unavailable'));
+      });
     };
 
     if (!isHttpsTarget) {
@@ -203,44 +753,343 @@ function httpViaProxy({ url, method, headers, body, proxyUrl, timeout, signal })
   });
 }
 
-async function performRequest({ url, method = 'GET', headers = {}, body, timeout = 90_000, signal, fetcher = fetch }) {
+async function performRequest({
+  url,
+  method = 'GET',
+  headers = {},
+  body,
+  timeout = 120_000,
+  firstChunkTimeout = 45_000,
+  idleTimeout = 30_000,
+  signal,
+  fetcher = fetch,
+  protocol = null,
+  minPartialIntegers = 80,
+}) {
   const startedAt = Date.now();
   const proxyUrl = resolveProxyUrl(url);
-  const isNodeWithProxy = typeof globalThis.Bun === 'undefined' && fetcher === fetch && Boolean(proxyUrl) && /^https?:\/\//i.test(proxyUrl);
+  const isNodeWithProxy =
+    typeof globalThis.Bun === 'undefined' &&
+    fetcher === fetch &&
+    Boolean(proxyUrl) &&
+    /^https?:\/\//i.test(proxyUrl);
 
   if (isNodeWithProxy) {
-    return httpViaProxy({ url, method, headers, body, proxyUrl, timeout, signal });
-  }
-
-  const stop = AbortSignal.timeout(timeout);
-  let response;
-  try {
-    response = await fetcher(url, {
+    return httpViaProxy({
+      url,
       method,
       headers,
       body,
-      redirect: 'follow',
-      signal: signal ? AbortSignal.any([stop, signal]) : stop,
+      proxyUrl,
+      timeout,
+      firstChunkTimeout,
+      idleTimeout,
+      signal,
+      protocol,
+      minPartialIntegers,
     });
-  } catch {
-    throw new ProbeError(signal?.aborted ? 'cancelled' : stop.aborted ? 'timeout' : 'gateway_unavailable');
   }
-  const ttftMs = Math.max(1, Date.now() - startedAt);
-  let text = '';
-  try {
-    text = await response.text();
-  } catch {
-    throw new ProbeError(signal?.aborted ? 'cancelled' : stop.aborted ? 'timeout' : 'invalid_response');
-  }
-  const latencyMs = Math.max(1, Date.now() - startedAt);
-  return {
-    status: response.status,
-    ok: response.ok,
-    headers: response.headers,
-    text,
-    ttftMs,
-    latencyMs,
+
+  const reqController = new AbortController();
+  let abortReason = null;
+  let activeReader = null;
+  let abortResolve;
+  const abortPromise = new Promise(resolve => {
+    abortResolve = resolve;
+  });
+
+  const triggerAbort = reason => {
+    if (abortReason) return;
+    abortReason = reason;
+    try { reqController.abort(); } catch {}
+    try { activeReader?.cancel?.().catch(() => {}); } catch {}
+    abortResolve({ aborted: true, reason });
   };
+
+  const onParentAbort = () => triggerAbort('cancelled');
+  if (signal?.aborted) {
+    triggerAbort('cancelled');
+    throw new ProbeError('cancelled');
+  }
+  signal?.addEventListener('abort', onParentAbort, { once: true });
+
+  let totalTimer = setTimeout(() => triggerAbort('total_timeout'), timeout);
+  let firstChunkTimer = setTimeout(
+    () => triggerAbort('first_chunk_timeout'),
+    Math.min(firstChunkTimeout, timeout),
+  );
+  let idleTimer = null;
+
+  const clearFirstChunkTimer = () => {
+    if (firstChunkTimer) {
+      clearTimeout(firstChunkTimer);
+      firstChunkTimer = null;
+    }
+  };
+  const resetIdleTimer = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => triggerAbort('idle_timeout'), idleTimeout);
+  };
+  const cleanup = () => {
+    if (totalTimer) {
+      clearTimeout(totalTimer);
+      totalTimer = null;
+    }
+    clearFirstChunkTimer();
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    signal?.removeEventListener('abort', onParentAbort);
+  };
+
+  try {
+    let response;
+    try {
+      response = await fetcher(url, {
+        method,
+        headers,
+        body,
+        redirect: 'follow',
+        signal: reqController.signal,
+      });
+    } catch {
+      if (signal?.aborted || abortReason === 'cancelled') throw new ProbeError('cancelled');
+      if (abortReason) throw new ProbeError('timeout');
+      throw new ProbeError('gateway_unavailable');
+    }
+
+    const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
+
+    if (!response.ok || !protocol) {
+      clearFirstChunkTimer();
+      let text = '';
+      try {
+        const textP = response.text();
+        textP.catch(() => {});
+        const raced = await Promise.race([textP.then(val => ({ val })), abortPromise]);
+        if (raced?.aborted) {
+          throw new ProbeError(raced.reason === 'cancelled' || signal?.aborted ? 'cancelled' : 'timeout');
+        }
+        text = raced.val;
+      } catch (error) {
+        if (error instanceof ProbeError) throw error;
+        throw new ProbeError(
+          signal?.aborted || abortReason === 'cancelled' ? 'cancelled' : abortReason ? 'timeout' : 'invalid_response',
+        );
+      }
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      return {
+        status: response.status,
+        ok: response.ok,
+        headers: response.headers,
+        streamed: false,
+        truncatedStream: false,
+        text,
+        ttftMs: latencyMs,
+        latencyMs,
+      };
+    }
+
+    const buildSseResult = (sseAcc, firstByteAt, truncatedStream) => {
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      const parsed = sseAcc.result();
+      const rawTtft = parsed.ttftMs ?? (firstByteAt ? Math.max(1, firstByteAt - startedAt) : latencyMs);
+      return {
+        status: response.status,
+        ok: true,
+        headers: response.headers,
+        streamed: true,
+        truncatedStream: Boolean(truncatedStream),
+        parsed,
+        ttftMs: Math.max(1, Math.min(rawTtft, latencyMs)),
+        latencyMs,
+      };
+    };
+
+    // Mock Response fallback when response.body.getReader is unavailable.
+    if (!response.body || typeof response.body.getReader !== 'function') {
+      clearFirstChunkTimer();
+      let rawText = '';
+      try {
+        const textP = typeof response.text === 'function' ? response.text() : response.json().then(v => JSON.stringify(v));
+        textP.catch(() => {});
+        const raced = await Promise.race([textP.then(val => ({ val })), abortPromise]);
+        if (raced?.aborted) {
+          throw new ProbeError(raced.reason === 'cancelled' || signal?.aborted ? 'cancelled' : 'timeout');
+        }
+        rawText = raced.val;
+      } catch (error) {
+        if (error instanceof ProbeError) throw error;
+        throw new ProbeError(
+          signal?.aborted || abortReason === 'cancelled' ? 'cancelled' : abortReason ? 'timeout' : 'invalid_response',
+        );
+      }
+      const trimmed = String(rawText ?? '').trimStart();
+      if (
+        contentType.includes('text/event-stream') ||
+        (!contentType.includes('application/json') && isLikelySsePrefix(trimmed))
+      ) {
+        const sseAcc = createProtocolSseAccumulator(protocol, startedAt);
+        sseAcc.push(rawText);
+        sseAcc.finish();
+        const parsed = sseAcc.result();
+        if (parsed.streamError && countIntegersQuick(parsed.text) < minPartialIntegers) {
+          throw classifyStreamError(parsed.streamError, response.status);
+        }
+        return buildSseResult(sseAcc, Date.now(), false);
+      }
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      return {
+        status: response.status,
+        ok: true,
+        headers: response.headers,
+        streamed: false,
+        truncatedStream: false,
+        text: rawText,
+        ttftMs: latencyMs,
+        latencyMs,
+      };
+    }
+
+    const reader = response.body.getReader();
+    activeReader = reader;
+    const decoder = new TextDecoder('utf-8');
+    const sseAcc = createProtocolSseAccumulator(protocol, startedAt);
+    let mode = contentType.includes('text/event-stream')
+      ? 'sse'
+      : contentType.includes('application/json')
+        ? 'json'
+        : null;
+    let pendingPrefix = '';
+    const rawChunks = [];
+    let sawFirstBytes = false;
+    let firstByteAt = null;
+
+    try {
+      while (true) {
+        let step;
+        try {
+          const readP = reader.read();
+          readP.catch(() => {});
+          step = await Promise.race([readP, abortPromise]);
+        } catch {
+          if (signal?.aborted || abortReason === 'cancelled') {
+            throw new ProbeError('cancelled');
+          }
+          if (mode === 'sse') {
+            const tail = decoder.decode();
+            if (tail) sseAcc.push(tail);
+            sseAcc.finish();
+            if (countIntegersQuick(sseAcc.getText()) >= minPartialIntegers) {
+              return buildSseResult(sseAcc, firstByteAt, true);
+            }
+          }
+          throw new ProbeError(abortReason ? 'timeout' : 'invalid_response');
+        }
+
+        if (step?.aborted) {
+          const reason = step.reason || abortReason;
+          if (reason === 'cancelled' || signal?.aborted) {
+            throw new ProbeError('cancelled');
+          }
+          if ((reason === 'idle_timeout' || reason === 'total_timeout') && mode === 'sse') {
+            const tail = decoder.decode();
+            if (tail) sseAcc.push(tail);
+            sseAcc.finish();
+            if (countIntegersQuick(sseAcc.getText()) >= minPartialIntegers) {
+              return buildSseResult(sseAcc, firstByteAt, true);
+            }
+          }
+          throw new ProbeError('timeout');
+        }
+
+        if (step.done) break;
+        const chunk = step.value;
+        if (!chunk || chunk.byteLength === 0) continue;
+
+        if (!sawFirstBytes) {
+          sawFirstBytes = true;
+          firstByteAt = Date.now();
+          clearFirstChunkTimer();
+        }
+        resetIdleTimer();
+
+        const decoded = decoder.decode(chunk, { stream: true });
+        if (!decoded) continue;
+
+        if (mode === null) {
+          pendingPrefix += decoded;
+          const trimmed = pendingPrefix.trimStart();
+          if (!trimmed) continue;
+          if (trimmed[0] === '{' || trimmed[0] === '[') {
+            mode = 'json';
+            rawChunks.push(pendingPrefix);
+          } else if (isLikelySsePrefix(trimmed)) {
+            mode = 'sse';
+            sseAcc.push(pendingPrefix);
+          } else {
+            mode = 'json';
+            rawChunks.push(pendingPrefix);
+          }
+          pendingPrefix = '';
+        } else if (mode === 'sse') {
+          sseAcc.push(decoded);
+        } else {
+          rawChunks.push(decoded);
+        }
+      }
+
+      const tail = decoder.decode();
+      if (mode === null) {
+        pendingPrefix += tail;
+        const trimmed = pendingPrefix.trimStart();
+        if (isLikelySsePrefix(trimmed)) {
+          mode = 'sse';
+          sseAcc.push(pendingPrefix);
+        } else {
+          mode = 'json';
+          rawChunks.push(pendingPrefix);
+        }
+      } else if (mode === 'sse') {
+        if (tail) sseAcc.push(tail);
+      } else if (tail) {
+        rawChunks.push(tail);
+      }
+
+      if (mode === 'sse') {
+        sseAcc.finish();
+        const parsed = sseAcc.result();
+        if (parsed.streamError) {
+          if (countIntegersQuick(parsed.text) >= minPartialIntegers) {
+            return buildSseResult(sseAcc, firstByteAt, true);
+          }
+          throw classifyStreamError(parsed.streamError, response.status);
+        }
+        return buildSseResult(sseAcc, firstByteAt, false);
+      }
+
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      const rawTtft = firstByteAt ? Math.max(1, firstByteAt - startedAt) : latencyMs;
+      return {
+        status: response.status,
+        ok: true,
+        headers: response.headers,
+        streamed: false,
+        truncatedStream: false,
+        text: rawChunks.join(''),
+        ttftMs: Math.max(1, Math.min(rawTtft, latencyMs)),
+        latencyMs,
+      };
+    } finally {
+      activeReader = null;
+      try {
+        reader.releaseLock();
+      } catch {}
+    }
+  } finally {
+    cleanup();
+  }
 }
 
 function buildEndpointUrl(baseUrl, suffix) {
@@ -409,60 +1258,160 @@ function parseRetryAfterMs(headers) {
   return Number.isFinite(ts) ? Math.max(0, ts - Date.now()) : 2_000;
 }
 
-export function createExternalClient({ fetcher = fetch, blockedPort, timeout = 90_000 } = {}) {
-  async function invokeSingleProtocol({ baseUrl, apiKey, protocol, headers, model, prompt, maxTokens, signal, lowEffort = false }) {
+function nextExternal400State(protocol, state, errMsg) {
+  const msg = String(errMsg || '');
+  if (/(model[_ ]not[_ ]found|unknown model|invalid.*model|insufficient_quota|credit balance|context_length_exceeded)/i.test(msg)) {
+    return null;
+  }
+  const mentionsStreamOpts = /stream_options|include_usage/i.test(msg);
+  const mentionsReasoning = /reasoning[_-]?effort|\breasoning\b/i.test(msg);
+  const mentionsStreamOnly = !mentionsStreamOpts && /\bstream\b/i.test(msg);
+
+  if (protocol === 'openai_chat') {
+    if (mentionsReasoning && !mentionsStreamOpts && state.useLowEffort) {
+      return { ...state, useLowEffort: false };
+    }
+    if (mentionsStreamOpts && state.useStreamOptions) {
+      return { ...state, useStreamOptions: false };
+    }
+    if (mentionsStreamOnly && state.useStream) {
+      return { ...state, useStream: false, useStreamOptions: false };
+    }
+    if (state.useStreamOptions) {
+      return { ...state, useStreamOptions: false };
+    }
+    if (state.useLowEffort) {
+      return { ...state, useLowEffort: false };
+    }
+    if (state.useStream) {
+      return { ...state, useStream: false, useStreamOptions: false };
+    }
+    return null;
+  }
+
+  if (protocol === 'openai_responses') {
+    if (mentionsReasoning && state.useLowEffort) {
+      return { ...state, useLowEffort: false };
+    }
+    if (mentionsStreamOnly && state.useStream) {
+      return { ...state, useStream: false };
+    }
+    if (state.useLowEffort) {
+      return { ...state, useLowEffort: false };
+    }
+    if (state.useStream) {
+      return { ...state, useStream: false };
+    }
+    return null;
+  }
+
+  if (protocol === 'anthropic_messages') {
+    if (state.useStream) {
+      return { ...state, useStream: false };
+    }
+    return null;
+  }
+
+  return null;
+}
+
+export function createExternalClient({
+  fetcher = fetch,
+  blockedPort,
+  timeout = 120_000,
+  firstChunkTimeout = 45_000,
+  idleTimeout = 30_000,
+  stream = true,
+} = {}) {
+  async function invokeSingleProtocol({
+    baseUrl,
+    apiKey,
+    protocol,
+    headers,
+    model,
+    prompt,
+    maxTokens,
+    signal,
+    lowEffort = false,
+    useStream = stream,
+  }) {
     const extraHeaders = sanitizeHeaders(headers, { allowAuth: false });
-    const reqHeaders = {
+    const baseReqHeaders = {
       'Content-Type': 'application/json',
       'User-Agent': 'Magpie-ModelDial-Detector',
       ...extraHeaders,
     };
 
     let endpoint;
-    let payload;
     if (protocol === 'anthropic_messages') {
       endpoint = buildEndpointUrl(baseUrl, '/messages');
-      if (apiKey) reqHeaders['x-api-key'] = apiKey;
-      if (!Object.keys(reqHeaders).some(k => k.toLowerCase() === 'anthropic-version')) {
-        reqHeaders['anthropic-version'] = '2023-06-01';
+      if (apiKey) baseReqHeaders['x-api-key'] = apiKey;
+      if (!Object.keys(baseReqHeaders).some(k => k.toLowerCase() === 'anthropic-version')) {
+        baseReqHeaders['anthropic-version'] = '2023-06-01';
       }
-      payload = {
-        model,
-        max_tokens: maxTokens,
-        messages: [{ role: 'user', content: prompt }],
-      };
     } else if (protocol === 'openai_responses') {
       endpoint = buildEndpointUrl(baseUrl, '/responses');
-      if (apiKey) reqHeaders.Authorization = `Bearer ${apiKey}`;
-      payload = {
-        model,
-        input: prompt,
-        max_output_tokens: maxTokens,
-        ...(lowEffort ? { reasoning: { effort: 'low' } } : {}),
-      };
+      if (apiKey) baseReqHeaders.Authorization = `Bearer ${apiKey}`;
     } else {
       endpoint = buildEndpointUrl(baseUrl, '/chat/completions');
-      if (apiKey) reqHeaders.Authorization = `Bearer ${apiKey}`;
-      payload = {
+      if (apiKey) baseReqHeaders.Authorization = `Bearer ${apiKey}`;
+    }
+
+    const buildPayload = state => {
+      if (protocol === 'anthropic_messages') {
+        return {
+          model,
+          max_tokens: maxTokens,
+          messages: [{ role: 'user', content: prompt }],
+          ...(state.useStream ? { stream: true } : {}),
+        };
+      }
+      if (protocol === 'openai_responses') {
+        return {
+          model,
+          input: prompt,
+          max_output_tokens: maxTokens,
+          ...(state.useStream ? { stream: true } : {}),
+          ...(state.useLowEffort ? { reasoning: { effort: 'low' } } : {}),
+        };
+      }
+      return {
         model,
         messages: [{ role: 'user', content: prompt }],
         max_tokens: maxTokens,
-        stream: false,
-        ...(lowEffort ? { reasoning_effort: 'low' } : {}),
+        stream: state.useStream,
+        ...(state.useStream && state.useStreamOptions ? { stream_options: { include_usage: true } } : {}),
+        ...(state.useLowEffort ? { reasoning_effort: 'low' } : {}),
       };
-    }
+    };
 
-    const res = await performRequest({
-      url: endpoint,
-      method: 'POST',
-      headers: reqHeaders,
-      body: JSON.stringify(payload),
-      timeout,
-      signal,
-      fetcher,
-    });
+    let state = {
+      useStream: Boolean(useStream),
+      useStreamOptions: Boolean(useStream) && protocol === 'openai_chat',
+      useLowEffort: Boolean(lowEffort) && (protocol === 'openai_chat' || protocol === 'openai_responses'),
+    };
 
-    if (!res.ok) {
+    let res;
+    while (true) {
+      const reqHeaders = {
+        ...baseReqHeaders,
+        ...(state.useStream ? { Accept: 'text/event-stream, application/json' } : {}),
+      };
+      res = await performRequest({
+        url: endpoint,
+        method: 'POST',
+        headers: reqHeaders,
+        body: JSON.stringify(buildPayload(state)),
+        timeout,
+        firstChunkTimeout,
+        idleTimeout,
+        signal,
+        fetcher,
+        protocol,
+      });
+
+      if (res.ok) break;
+
       const code =
         res.status === 429
           ? 'rate_limited'
@@ -474,41 +1423,87 @@ export function createExternalClient({ fetcher = fetch, blockedPort, timeout = 9
                 ? 'upstream_error'
                 : 'request_rejected';
       const snippet = typeof res.text === 'string' ? res.text.slice(0, 240) : '';
-      throw new ProbeError(code, res.status, res.status === 429 ? parseRetryAfterMs(res.headers) : undefined, snippet || code);
+
+      if (res.status === 400) {
+        const nextState = nextExternal400State(protocol, state, snippet);
+        if (nextState) {
+          state = nextState;
+          continue;
+        }
+      }
+
+      throw new ProbeError(
+        code,
+        res.status,
+        res.status === 429 ? parseRetryAfterMs(res.headers) : undefined,
+        snippet || code,
+      );
     }
 
-    const data = parseJsonBody(res.text);
-    if (!data || data.error) {
-      throw new ProbeError('invalid_response', res.status);
+    let parsed;
+    if (res.streamed) {
+      parsed = res.parsed;
+      if (!parsed || (!parsed.sawEvent && !parsed.text)) {
+        throw new ProbeError('invalid_response', res.status);
+      }
+      if (parsed.refusal) {
+        throw new ProbeError('invalid_sample', res.status);
+      }
+    } else {
+      const data = parseJsonBody(res.text);
+      if (!data || data.error) {
+        throw new ProbeError('invalid_response', res.status);
+      }
+      parsed =
+        protocol === 'anthropic_messages'
+          ? parseAnthropicMessages(data)
+          : protocol === 'openai_responses'
+            ? parseOpenAIResponses(data)
+            : parseOpenAIChat(data);
+      if (!parsed) throw new ProbeError('invalid_response', res.status);
     }
 
-    const parsed =
-      protocol === 'anthropic_messages'
-        ? parseAnthropicMessages(data)
-        : protocol === 'openai_responses'
-          ? parseOpenAIResponses(data)
-          : parseOpenAIChat(data);
-
-    if (!parsed) throw new ProbeError('invalid_response', res.status);
     const tokensPerSec =
       parsed.completionTokens && res.latencyMs > 0
         ? Math.round((parsed.completionTokens / (res.latencyMs / 1000)) * 10) / 10
         : null;
 
     return {
-      ...parsed,
+      text: parsed.text,
+      responseModel: parsed.responseModel ?? null,
+      responseId: parsed.responseId ?? null,
+      promptTokens: parsed.promptTokens ?? null,
+      completionTokens: parsed.completionTokens ?? null,
+      totalTokens: parsed.totalTokens ?? null,
+      usage: parsed.usage ?? null,
       detectedProtocol: protocol,
       httpStatus: res.status,
       ttftMs: res.ttftMs,
       latencyMs: res.latencyMs,
       tokensPerSec,
+      usedLowEffort: state.useLowEffort,
+      streamed: Boolean(res.streamed),
+      truncatedStream: Boolean(res.truncatedStream),
       modelNameMismatch: compareClaimedModel(model, parsed.responseModel),
     };
   }
 
-  async function probe({ baseUrl, apiKey, protocol = 'auto', headers = {}, model, prompt, maxTokens = 4096, signal }) {
+  async function probe({
+    baseUrl,
+    apiKey,
+    protocol = 'auto',
+    headers = {},
+    model,
+    prompt,
+    maxTokens = 4096,
+    signal,
+    stream: probeStream,
+    lowEffort,
+  }) {
     const cleanUrl = normalizeBaseUrl(baseUrl, blockedPort);
     const order = inferProtocolOrder(cleanUrl, protocol, model);
+    const wantStream = typeof probeStream === 'boolean' ? probeStream : stream;
+    const wantLowEffort = typeof lowEffort === 'boolean' ? lowEffort : isLikelyReasoningModel(model);
     let lastError = null;
 
     for (let i = 0; i < order.length; i++) {
@@ -523,6 +1518,8 @@ export function createExternalClient({ fetcher = fetch, blockedPort, timeout = 9
           prompt,
           maxTokens,
           signal,
+          lowEffort: wantLowEffort && (proto === 'openai_chat' || proto === 'openai_responses'),
+          useStream: wantStream,
         });
         if (!res.text || res.text.length > 32_000) {
           throw new ProbeError('invalid_sample', res.httpStatus);
@@ -558,6 +1555,8 @@ export function createExternalClient({ fetcher = fetch, blockedPort, timeout = 9
           prompt,
           maxTokens,
           signal,
+          lowEffort: false,
+          useStream: false,
         });
       } catch (error) {
         lastError = error;
