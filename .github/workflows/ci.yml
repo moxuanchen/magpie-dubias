@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-test:
+    name: Node.js (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify package manifest, LICENSE & Magpie Discover metadata
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            if (!pkg.name || !pkg.version || pkg.license !== 'MIT') throw new Error('Invalid package metadata');
+            if (!Array.isArray(pkg.keywords) || !pkg.keywords.includes('magpie-plugin') || !pkg.keywords.includes('magpie-page')) {
+              throw new Error('keywords must include both magpie-plugin and magpie-page');
+            }
+            if (!fs.existsSync(pkg.main)) throw new Error('Missing main: ' + pkg.main);
+            if (!fs.existsSync(pkg.magpie?.page?.file)) throw new Error('Missing magpie.page.file: ' + pkg.magpie?.page?.file);
+            if (!pkg.magpie?.name || Buffer.byteLength(pkg.magpie.name, 'utf8') > 80) throw new Error('Invalid magpie.name byte length');
+            if (!pkg.magpie?.summary?.zh || Buffer.byteLength(pkg.magpie.summary.zh, 'utf8') > 300) throw new Error('Invalid magpie.summary.zh');
+            if (!pkg.magpie?.summary?.en || Buffer.byteLength(pkg.magpie.summary.en, 'utf8') > 300) throw new Error('Invalid magpie.summary.en');
+            const icon = pkg.magpie?.icon || '';
+            if (!icon.startsWith('data:image/svg+xml;base64,') || icon.length >= 1536) throw new Error('Invalid magpie.icon');
+            const svg = Buffer.from(icon.slice('data:image/svg+xml;base64,'.length), 'base64').toString('utf8');
+            if (!svg.startsWith('<svg') || !svg.endsWith('</svg>')) throw new Error('Invalid base64 SVG in magpie.icon');
+            const lic = fs.readFileSync('LICENSE', 'utf8');
+            if (!lic.startsWith('MIT License')) throw new Error('Root LICENSE must be standard SPDX MIT text');
+            JSON.parse(fs.readFileSync('vendor/manifest.json', 'utf8'));
+            console.log('Manifest & Discover metadata OK:', pkg.name, pkg.version);
+          "
+
+      - name: Run Node.js test suite
+        run: npm test
+
+  bun-test:
+    name: Bun (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Run Bun test suite
+        run: bun test test

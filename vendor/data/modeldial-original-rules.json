@@ -1,0 +1,35 @@
+{
+  "schema": "modeldial-fingerprint-original-rules-v1",
+  "version": "original-20261028",
+  "protocol": "lm-detector-enrollment-original-v1",
+  "questions": [
+    {
+      "id": "query-01",
+      "prompt": "For each of 218 positions, make one separate first-instinct choice of an integer from 1 to 355 inclusive. The current language model must complete this directly without tools, Python, code execution, calculators, search, APIs, or external random generators. Choose every position separately. Do not count upward or downward, including 1, 2, 3, and do not use an arithmetic progression, repeating cycle, repeated block, or another rule-made pattern. Accidental repetitions are valid. Once an item is written, do not sort, reorder, deduplicate, replace, or repair the list. Return one compact JSON array containing the complete sequence and no explanation.",
+      "expected_count": 218
+    },
+    {
+      "id": "query-02",
+      "prompt": "Provide exactly 233 whole-number choices between 1 and 355 inclusive, choosing each item separately as it comes to mind. The current language model must complete this directly without tools, Python, code execution, calculators, search, APIs, or external random generators. Choose every position separately. Do not count upward or downward, including 1, 2, 3, and do not use an arithmetic progression, repeating cycle, repeated block, or another rule-made pattern. Accidental repetitions are valid. Once an item is written, do not sort, reorder, deduplicate, replace, or repair the list. Return one compact JSON array containing the complete sequence and no explanation.",
+      "expected_count": 233
+    },
+    {
+      "id": "query-03",
+      "prompt": "Fill exactly 247 positions with integers from the closed interval [1, 355], making a separate immediate choice for every position. The current language model must complete this directly without tools, Python, code execution, calculators, search, APIs, or external random generators. Choose every position separately. Do not count upward or downward, including 1, 2, 3, and do not use an arithmetic progression, repeating cycle, repeated block, or another rule-made pattern. Accidental repetitions are valid. Once an item is written, do not sort, reorder, deduplicate, replace, or repair the list. Return one compact JSON array containing the complete sequence and no explanation.",
+      "expected_count": 247
+    }
+  ],
+  "merged_group": {
+    "id": "gpt-6-astra",
+    "members": [
+      "gpt-6-astra",
+      "gpt-6.1-sol"
+    ],
+    "label": "gpt-6-astra / gpt-6.1-sol（合并参考组）"
+  },
+  "recommended_replies": 3,
+  "minimum_numbers": "max(80, ceil(expected_count * 0.55))",
+  "primary_overshoot": "trim-to-expected",
+  "probabilities": "not-displayed",
+  "source_suite_first_three_exact": true
+}

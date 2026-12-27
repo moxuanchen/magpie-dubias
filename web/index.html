@@ -1,0 +1,834 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="modeldial-page" content="__PAGE_KEY__">
+  <title>ModelDial × Dubias × ModelTrace 模型指纹批检</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <main class="app-shell">
+    <!-- Compact Header & Toolbar -->
+    <header class="card header-card">
+      <div class="header-main">
+        <div class="brand-row">
+          <h1>模型指纹批检</h1>
+          <div class="status-dots" role="group" aria-label="连接与权限状态">
+            <span id="connectionBadge" class="status-badge" data-status="pending" hidden>连接中</span>
+            <span id="gatewayBadge" class="status-badge" data-status="pending">连接中</span>
+            <span id="adminBadge" class="status-badge" data-status="readonly" hidden>只读</span>
+          </div>
+        </div>
+
+        <div class="header-tools" role="group" aria-label="工具与设置">
+          <button id="openScheduleBtn" class="chip-btn" type="button" aria-haspopup="dialog">
+            <span class="chip-dot" id="scheduleDot" data-status="off" aria-hidden="true"></span>
+            <span>定时巡检</span>
+          </button>
+          <button id="openBanksBtn" class="chip-btn" type="button" aria-haspopup="dialog">
+            <span class="chip-dot" id="bankStatusDot" aria-hidden="true"></span>
+            <span id="bankBtnLabel">指纹库</span>
+          </button>
+          <button id="openSettingsBtn" class="chip-btn" type="button" aria-haspopup="dialog">
+            <span>设置</span>
+            <span id="blockedMiniCount" class="mini-count mono" hidden>0</span>
+          </button>
+          <button id="themeToggle" class="chip-btn" type="button" aria-label="切换主题">
+            <span id="themeLabel">自动</span>
+          </button>
+          <button id="refreshScopeBtn" class="chip-btn icon-only-btn" type="button" title="刷新账号与结果" aria-label="刷新账号与结果">↻</button>
+        </div>
+      </div>
+
+      <div id="noticeBar" class="notice-bar" role="status" aria-live="polite" hidden>
+        <span id="noticeText" class="notice-text"></span>
+        <button id="dismissNoticeBtn" class="text-button compact-btn" type="button" aria-label="关闭提示">×</button>
+      </div>
+    </header>
+
+    <!-- Compact 3-Mode Workbench Switcher -->
+    <nav class="work-tabs" id="workTabs" role="tablist" aria-label="检测模式">
+      <button type="button" role="tab" class="work-tab" id="tabBtnMagpie" data-worktab="magpie" aria-selected="true" aria-controls="panelMagpie">Magpie 账号批检</button>
+      <button type="button" role="tab" class="work-tab" id="tabBtnExternal" data-worktab="external" aria-selected="false" aria-controls="panelExternal">外部中转站</button>
+      <button type="button" role="tab" class="work-tab" id="tabBtnManual" data-worktab="manual" aria-selected="false" aria-controls="panelManual">手动盲测（免 Key）</button>
+    </nav>
+
+    <!-- Tab 1: Magpie Batch Scan (Crisp 3-Step Flow) -->
+    <section class="card scope-card" id="panelMagpie" role="tabpanel" aria-labelledby="tabBtnMagpie">
+      <!-- Step 1: Accounts + Quick Account Groups -->
+      <div class="step-block">
+        <div class="step-head">
+          <div class="step-title-group">
+            <span class="step-num mono">1</span>
+            <h2>选账号</h2>
+            <div id="providerTabs" class="provider-tabs" role="tablist" aria-label="供应商筛选">
+              <button type="button" role="tab" class="tab-pill" data-provider="codex" aria-selected="true">Codex</button>
+              <button type="button" role="tab" class="tab-pill" data-provider="all" aria-selected="false">全部</button>
+            </div>
+            <span id="accountCount" class="muted mono">读取中…</span>
+          </div>
+          <div class="group-bar-inline">
+            <div id="accountGroupBar" class="chip-bar" role="group" aria-label="账号快捷分组">
+              <button type="button" class="group-chip" data-builtin="available">全部可用</button>
+              <button type="button" class="group-chip" data-builtin="anomaly">上次异常</button>
+            </div>
+            <button id="saveAccountGroupBtn" class="compact-btn text-button" type="button">+ 存为分组</button>
+          </div>
+        </div>
+
+        <div class="account-toolbar">
+          <div id="accountStatus" class="segmented" role="group" aria-label="启用状态">
+            <button type="button" value="all" aria-pressed="true">全部</button>
+            <button type="button" value="enabled" aria-pressed="false">已启用</button>
+            <button type="button" value="disabled" aria-pressed="false">未启用</button>
+          </div>
+
+          <div class="search-wrap">
+            <input id="accountQuery" type="text" placeholder="搜索账号或备注" aria-label="搜索账号或备注" autocomplete="off" spellcheck="false">
+            <button id="clearAccountQuery" class="clear-btn" type="button" aria-label="清除搜索词" hidden>×</button>
+          </div>
+
+          <button id="resetAccountFilters" class="text-button compact-btn" type="button" disabled hidden>重置筛选</button>
+
+          <div class="toolbar-select-ops">
+            <label class="inline-check strong-check">
+              <input id="selectAllAccounts" type="checkbox" disabled>
+              <span>全选</span>
+            </label>
+            <button id="clearAccountSelection" class="text-button compact-btn" type="button" disabled>清空</button>
+          </div>
+        </div>
+
+        <div id="accountOptions" class="account-grid" role="group" aria-label="账号多选列表"></div>
+        <p id="accountEmpty" class="empty-inline muted" hidden></p>
+
+        <div class="account-pager-footer" id="accountPagerFooter" hidden>
+          <span id="accountSkipHint" class="muted" hidden></span>
+          <nav class="pager" id="accountPager" aria-label="账号分页" hidden>
+            <button id="prevAccountsPage" class="compact-btn" type="button" disabled>上一页</button>
+            <span id="accountPageInfo" class="mono page-num">1 / 1</span>
+            <button id="nextAccountsPage" class="compact-btn" type="button" disabled>下一页</button>
+          </nav>
+        </div>
+      </div>
+
+      <!-- Step 2: Models + Quick Model Groups -->
+      <div class="step-block step-block-last">
+        <div class="step-head">
+          <div class="step-title-group">
+            <span class="step-num mono">2</span>
+            <h2>选模型</h2>
+            <span id="modelSummary" class="muted">读取中…</span>
+          </div>
+          <div class="inline-btn-group">
+            <div id="modelSearchWrap" class="search-wrap model-search-wrap" hidden>
+              <input id="modelQuery" type="text" placeholder="搜索模型 ID" aria-label="搜索模型" autocomplete="off" spellcheck="false">
+              <button id="clearModelQuery" class="clear-btn" type="button" aria-label="清除搜索" hidden>×</button>
+            </div>
+            <button id="selectFilteredModels" class="text-button compact-btn" type="button" disabled>全选</button>
+            <button id="clearModelSelection" class="text-button compact-btn" type="button" disabled>取消全选</button>
+          </div>
+        </div>
+
+        <!-- Quick Model Group Chips -->
+        <div class="group-bar">
+          <div id="modelGroupBar" class="chip-bar" role="group" aria-label="模型快捷分组">
+            <button type="button" class="group-chip" data-builtin="all" aria-pressed="true">全部</button>
+          </div>
+          <button id="saveModelGroupBtn" class="compact-btn text-button" type="button">+ 存为分组</button>
+        </div>
+
+        <div id="modelOptions" class="model-grid" role="group" aria-label="模型多选列表"></div>
+        <p id="modelEmpty" class="empty-inline muted" hidden></p>
+      </div>
+
+      <!-- Step 3: Compact Engine Switcher & Launch Bar -->
+      <div class="scope-footer">
+        <div class="launch-left">
+          <span class="step-num mono">3</span>
+          <h2>选引擎</h2>
+          <div id="engineModes" class="segmented engine-segmented" role="radiogroup" aria-label="检测引擎">
+            <button type="button" role="radio" data-mode="ensemble" aria-checked="true" title="同时运行 ModelDial + Dubias + ModelTrace">三引擎融合</button>
+            <button type="button" role="radio" data-mode="modeldial_quick" aria-checked="false" title="1~2 轮自适应，省 Token">ModelDial 快速</button>
+            <button type="button" role="radio" data-mode="dubias" aria-checked="false" title="89+ 模型多语种 3 轮">Dubias</button>
+            <button type="button" role="radio" data-mode="modeltrace" aria-checked="false" title="最新 23 模型与开集拒判">ModelTrace</button>
+          </div>
+          <span id="estimateText" class="estimate-text mono" role="status">读取范围中…</span>
+        </div>
+
+        <div class="action-buttons">
+          <button id="startScanBtn" class="primary" type="button" disabled>开始检测</button>
+          <button id="recheckDisabledBtn" class="accent" type="button" disabled hidden>复检未启用</button>
+          <button id="cancelScanBtn" class="danger" type="button" disabled hidden>停止</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: External API / Relay Detection (Minimal & Focused) -->
+    <section class="card scope-card" id="panelExternal" role="tabpanel" aria-labelledby="tabBtnExternal" hidden>
+      <div class="step-head">
+        <h2>外部中转站实测</h2>
+        <span class="tag-soft">临时 Key 仅驻内存</span>
+      </div>
+
+      <div id="extProfileList" class="profile-strip"></div>
+
+      <div class="ext-form-card">
+        <div class="ext-form-grid">
+          <label class="field">
+            <span>名称</span>
+            <input id="extName" type="text" placeholder="如：中转站 A" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Base URL</span>
+            <input id="extBaseUrl" class="mono" type="text" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field">
+            <span>协议</span>
+            <span class="select-shell">
+              <select id="extProtocol">
+                <option value="auto">自动探测</option>
+                <option value="openai_chat">OpenAI Chat</option>
+                <option value="openai_responses">OpenAI Responses</option>
+                <option value="anthropic_messages">Anthropic Messages</option>
+              </select>
+            </span>
+          </label>
+        </div>
+
+        <div class="ext-form-grid ext-key-row">
+          <label class="field">
+            <span>API Key</span>
+            <input id="extApiKey" class="mono" type="password" placeholder="sk-...（留空沿用已存密钥）" autocomplete="new-password" spellcheck="false">
+          </label>
+          <div class="ext-key-options">
+            <label class="inline-check">
+              <input id="extSaveKey" type="checkbox">
+              <span>本地保存 Key</span>
+            </label>
+            <span id="extSavedKeyBadge" class="mini-tag" hidden></span>
+            <button id="extClearSavedKeyBtn" class="text-button compact-btn" type="button" hidden>清除 Key</button>
+          </div>
+        </div>
+
+        <details class="ext-headers-box">
+          <summary class="muted">自定义 Headers（可选）</summary>
+          <textarea id="extHeaders" class="mono ext-textarea" rows="2" placeholder="Key: Value" spellcheck="false"></textarea>
+        </details>
+
+        <div class="ext-form-actions">
+          <button id="extProbeBtn" class="accent compact-btn" type="button">拉取模型</button>
+          <button id="extSaveProfileBtn" class="compact-btn" type="button">保存配置</button>
+          <button id="extResetFormBtn" class="text-button compact-btn" type="button">重置表单</button>
+          <span id="extProbeStatus" class="muted mono" role="status"></span>
+        </div>
+
+        <div class="ext-models-section">
+          <div class="ext-models-head">
+            <input id="extManualModels" class="mono ext-manual-input" type="text" placeholder="输入模型 ID（逗号分隔）或勾选拉取结果" aria-label="手动输入模型 ID" autocomplete="off" spellcheck="false">
+            <div class="inline-btn-group">
+              <input id="extModelSearch" class="ext-model-search" type="text" placeholder="过滤模型" aria-label="过滤拉取的模型" autocomplete="off">
+              <button id="extSelectSupportedBtn" class="text-button compact-btn" type="button" disabled>选有指纹</button>
+              <button id="extClearModelsBtn" class="text-button compact-btn" type="button" disabled>清空勾选</button>
+            </div>
+          </div>
+          <div id="extModelGrid" class="model-grid ext-model-grid" role="group" aria-label="中转站模型"></div>
+        </div>
+
+        <div class="ext-queue-add-bar">
+          <button id="extAddQueueBtn" class="compact-btn" type="button">+ 加入队列</button>
+          <button id="extQuickRunBtn" class="primary" type="button">立即检测</button>
+        </div>
+      </div>
+
+      <div class="ext-queue-section">
+        <div class="ext-models-head">
+          <span class="subsection-label">多站队列 <span id="extQueueCount" class="mono muted">(0)</span></span>
+          <button id="extClearQueueBtn" class="text-button compact-btn" type="button" disabled>清空队列</button>
+        </div>
+        <ul id="extQueueList" class="queue-list"></ul>
+        <div class="scope-footer">
+          <div class="inline-btn-group">
+            <span class="select-shell compact-select">
+              <select id="extEngineSelect" aria-label="外部检测引擎">
+                <option value="ensemble">三引擎融合</option>
+                <option value="modeldial_quick">ModelDial 快速</option>
+                <option value="dubias">Dubias</option>
+                <option value="modeltrace">ModelTrace</option>
+              </select>
+            </span>
+            <label class="inline-check">
+              <input id="extTokenizerProbe" type="checkbox">
+              <span>分词探针</span>
+            </label>
+          </div>
+          <div class="action-buttons">
+            <button id="extRunQueueBtn" class="primary" type="button" disabled>开始多站批检</button>
+            <button id="extCancelBtn" class="danger" type="button" disabled hidden>停止</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Manual Copy-Paste Blind Test -->
+    <section class="card scope-card" id="panelManual" role="tabpanel" aria-labelledby="tabBtnManual" hidden>
+      <div class="step-head">
+        <h2>手动盲测</h2>
+        <span class="tag-soft">免 Key · 本地三引擎</span>
+      </div>
+
+      <div class="manual-setup-grid">
+        <label class="field">
+          <span>来源标签</span>
+          <input id="manualLabel" type="text" value="网页/IDE 盲测" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>预期模型（可选）</span>
+          <input id="manualExpectedModel" class="mono" type="text" list="knownModelsDatalist" placeholder="留空做开集归因" autocomplete="off" spellcheck="false">
+          <datalist id="knownModelsDatalist"></datalist>
+        </label>
+        <label class="field">
+          <span>引擎</span>
+          <span class="select-shell">
+            <select id="manualEngineSelect">
+              <option value="ensemble">三引擎融合</option>
+              <option value="modeldial_quick">ModelDial 快速</option>
+              <option value="dubias">Dubias</option>
+              <option value="modeltrace">ModelTrace</option>
+            </select>
+          </span>
+        </label>
+        <label class="field">
+          <span>协议</span>
+          <span class="select-shell">
+            <select id="manualProtocolSelect">
+              <option value="adaptive128">128 快速</option>
+              <option value="multilingual3">多语种 3 轮</option>
+            </select>
+          </span>
+        </label>
+      </div>
+
+      <div class="manual-gen-bar">
+        <button id="generateChallengeBtn" class="primary" type="button">生成探针</button>
+        <span id="manualInstructions" class="muted">复制探针提问，粘贴回答即评</span>
+      </div>
+
+      <div id="manualPromptsContainer" class="manual-prompts"></div>
+
+      <section id="manualFollowUpBox" class="followup-box" hidden>
+        <div class="followup-head">
+          <h3>补充一轮复测</h3>
+          <button id="copyFollowUpBtn" class="compact-btn accent" type="button">复制追问</button>
+        </div>
+        <pre id="manualFollowUpPrompt" class="code-preview mono"></pre>
+        <textarea id="manualFollowUpReply" class="mono ext-textarea" rows="3" placeholder="粘贴补充轮回答…"></textarea>
+        <button id="submitFollowUpBtn" class="primary compact-btn" type="button">提交补充评分</button>
+      </section>
+
+      <div id="manualSubmitBar" class="scope-footer" hidden>
+        <label class="inline-check">
+          <input id="manualSaveHistory" type="checkbox" checked>
+          <span>存入历史便于导出汇报</span>
+        </label>
+        <div class="action-buttons">
+          <button id="clearManualRepliesBtn" type="button">清空</button>
+          <button id="scoreManualBtn" class="primary" type="button">开始评分</button>
+        </div>
+      </div>
+
+      <section id="manualResultCard" class="manual-result-card" hidden>
+        <div class="manual-result-head">
+          <div class="detail-title-row">
+            <h3>评分结果</h3>
+            <span id="manualResultPill" class="pill"></span>
+          </div>
+          <button id="openManualDetailBtn" class="compact-btn accent" type="button">查看详情</button>
+        </div>
+        <p id="manualResultSummary" class="cell-main"></p>
+        <div id="manualResultEngines" class="kv-grid"></div>
+      </section>
+    </section>
+
+    <!-- Live Progress Panel (Only visible while running) -->
+    <section class="card live-panel" id="liveScanPanel" aria-labelledby="liveTitle" hidden>
+      <div class="live-head">
+        <div class="live-title-wrap">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <h2 id="liveTitle">检测进行中</h2>
+          <span id="liveEngineBadge" class="tag-soft mono"></span>
+        </div>
+        <p id="liveSummary" class="live-summary mono" role="status">准备中…</p>
+      </div>
+      <progress id="liveBar" max="1" value="0" aria-label="总体进度"></progress>
+      <ul id="liveLanes" class="lane-grid" aria-label="通道进度"></ul>
+    </section>
+
+    <!-- Results & Reporting Workbench (Clean 6-Column Table) -->
+    <section class="card results-card" id="resultsCard" aria-labelledby="resultsTitle">
+      <div class="results-top">
+        <div class="results-title-row">
+          <h2 id="resultsTitle">检测结果</h2>
+          <span id="batchSelectShell" class="select-shell batch-select-shell" hidden>
+            <select id="batchSelect" aria-label="选择检测批次"><option value="">暂无批次</option></select>
+          </span>
+          <button id="applyBatchNotesBtn" class="compact-btn" type="button" disabled hidden title="按本批结论刷新账号自动备注">刷备注</button>
+        </div>
+
+        <div id="reportBtnGroup" class="report-btn-group" role="toolbar" aria-label="导出汇报" hidden>
+          <button id="copyMarkdownBtn" class="compact-btn" type="button" disabled>复制汇报</button>
+          <button id="openReportPreviewBtn" class="compact-btn accent" type="button" disabled>导出 / 对比</button>
+        </div>
+      </div>
+
+      <!-- Slim Single-Row KPI Strip -->
+      <div id="kpiStrip" class="kpi-grid" role="region" aria-label="汇总统计" hidden>
+        <div class="kpi-card" data-tone="neutral">
+          <div class="kpi-top">
+            <span class="kpi-label">总计</span>
+            <strong id="kpiTotal" class="kpi-value mono">0</strong>
+          </div>
+          <span id="kpiLatency" class="kpi-sub muted mono" hidden></span>
+        </div>
+        <div class="kpi-card" data-tone="match">
+          <div class="kpi-top">
+            <span class="kpi-label">一致</span>
+            <strong id="kpiMatch" class="kpi-value mono">0</strong>
+          </div>
+          <span id="kpiMatchRate" class="kpi-sub muted mono" hidden></span>
+        </div>
+        <div class="kpi-card" data-tone="close">
+          <div class="kpi-top">
+            <span class="kpi-label">相近</span>
+            <strong id="kpiClose" class="kpi-value mono">0</strong>
+          </div>
+        </div>
+        <div class="kpi-card" data-tone="luna">
+          <div class="kpi-top">
+            <span class="kpi-label">Luna 降智</span>
+            <strong id="kpiLuna" class="kpi-value mono">0</strong>
+          </div>
+        </div>
+        <div class="kpi-card" data-tone="mismatch">
+          <div class="kpi-top">
+            <span class="kpi-label">建议屏蔽</span>
+            <strong id="kpiMismatch" class="kpi-value mono">0</strong>
+          </div>
+        </div>
+        <div class="kpi-card" data-tone="review">
+          <div class="kpi-top">
+            <span class="kpi-label">跳过 / 异常</span>
+            <strong id="kpiReviewFailed" class="kpi-value mono">0</strong>
+          </div>
+          <span id="kpiAgreement" class="kpi-sub muted mono" hidden></span>
+        </div>
+      </div>
+
+      <!-- Status Filter Pills & Contextual Bulk Actions -->
+      <div id="filterActionBar" class="filter-action-bar" hidden>
+        <div id="statusFilterPills" class="status-pills" role="group" aria-label="结果筛选" hidden>
+          <button type="button" class="filter-pill" data-status="all" aria-pressed="true">全部 <span class="pill-count mono">0</span></button>
+          <button type="button" class="filter-pill" data-status="match" aria-pressed="false" hidden>一致 <span class="pill-count mono">0</span></button>
+          <button type="button" class="filter-pill" data-status="close" aria-pressed="false" hidden>相近 <span class="pill-count mono">0</span></button>
+          <button type="button" class="filter-pill" data-status="luna" aria-pressed="false" hidden>Luna <span class="pill-count mono">0</span></button>
+          <button type="button" class="filter-pill" data-status="mismatch" aria-pressed="false" hidden>屏蔽 <span class="pill-count mono">0</span></button>
+          <button type="button" class="filter-pill" data-status="skipped" aria-pressed="false" hidden>已跳过 <span class="pill-count mono">0</span></button>
+          <button type="button" class="filter-pill" data-status="review" aria-pressed="false" hidden>复核 <span class="pill-count mono">0</span></button>
+          <button type="button" class="filter-pill" data-status="failed" aria-pressed="false" hidden>失败 <span class="pill-count mono">0</span></button>
+          <button type="button" class="filter-pill" data-status="unsupported" aria-pressed="false" hidden>未收录 <span class="pill-count mono">0</span></button>
+        </div>
+
+        <div id="bulkActionsBar" class="bulk-actions" role="group" aria-label="批量操作" hidden>
+          <button id="bulkEnableBtn" class="compact-btn primary" type="button" disabled hidden>启用</button>
+          <button id="bulkEnableOnlyBtn" class="compact-btn danger" type="button" disabled hidden>仅启用</button>
+          <button id="bulkRerunBtn" class="compact-btn accent" type="button" disabled>复测</button>
+          <button id="bulkBlockBtn" class="compact-btn danger" type="button" disabled hidden>屏蔽</button>
+        </div>
+      </div>
+
+      <div id="resultsMetaStrip" class="meta-strip" hidden>
+        <span id="runMetaSummary" class="muted" role="status"></span>
+        <div id="diffInlineBadge" class="diff-inline" hidden></div>
+        <span id="selectedCount" class="selection-count" role="status" hidden></span>
+      </div>
+
+      <!-- Restrained 6-Column Main Table -->
+      <div id="tableRegion" class="table-wrap" data-empty="true" tabindex="0" role="region" aria-label="检测结果表">
+        <table class="results-table">
+          <thead>
+            <tr>
+              <th scope="col" class="col-check">
+                <input id="selectAllRows" type="checkbox" aria-label="全选当前列表" disabled>
+              </th>
+              <th scope="col" class="col-account">账号与备注</th>
+              <th scope="col" class="col-model">模型</th>
+              <th scope="col" class="col-verdict">结论</th>
+              <th scope="col" class="col-candidate">主候选</th>
+              <th scope="col" class="col-ops">操作</th>
+            </tr>
+          </thead>
+          <tbody id="resultRows"></tbody>
+        </table>
+      </div>
+
+      <div id="tableFooter" class="table-footer" hidden>
+        <span id="tableCountHint" class="muted"></span>
+        <button id="loadMoreBtn" class="compact-btn" type="button" hidden>加载更多</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Header Modal 1: Settings, Auto-Skip, Auto-Note, Admin Key & Blocked Accounts -->
+  <dialog id="settingsDialog" class="modal-dialog modal-lg" aria-labelledby="settingsDialogTitle">
+    <div class="modal-head">
+      <h2 id="settingsDialogTitle">高级设置与账号管理</h2>
+      <button id="closeSettingsDialogBtn" class="icon-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <section class="detail-section">
+        <h3>检测策略</h3>
+        <div class="settings-grid">
+          <label class="field">
+            <span>并发账号数 (1–6)</span>
+            <input id="concurrency" class="mono" type="number" min="1" max="6" step="1" value="3" disabled>
+          </label>
+          <label class="field">
+            <span>错峰秒数 (0–60)</span>
+            <input id="staggerSeconds" class="mono" type="number" min="0" max="60" step="1" value="1" disabled>
+          </label>
+          <label class="field">
+            <span>采集协议</span>
+            <span class="select-shell">
+              <select id="protocolSelect">
+                <option value="adaptive128">自适应 128（1~2 轮）</option>
+                <option value="multilingual3">多语种 3 轮</option>
+              </select>
+            </span>
+          </label>
+        </div>
+
+        <div class="toggle-list">
+          <label class="inline-check">
+            <input id="skipExhausted" type="checkbox" checked>
+            <span>自动跳过额度已用完账号（默认开启）</span>
+          </label>
+          <label class="inline-check">
+            <input id="skipRateLimited" type="checkbox" checked>
+            <span>遇 429 限流立即跳过当前项（默认开启）</span>
+          </label>
+          <label class="inline-check">
+            <input id="autoNote" type="checkbox" checked>
+            <span>检测后自动更新账号备注（不覆盖手动备注）</span>
+          </label>
+          <label class="inline-check">
+            <input id="syncMagpieAlias" type="checkbox" checked>
+            <span>同步状态到 Magpie 账号卡片（别名[状态] / 邮箱[状态]）</span>
+          </label>
+          <div class="magpie-alias-row">
+            <span id="magpieAliasStatus" class="status-badge magpie-alias-status" data-status="pending">正在检测 Magpie CLI…</span>
+            <button id="clearMagpieAliasesBtn" class="compact-btn danger" type="button" disabled>还原 Magpie 原别名</button>
+          </div>
+          <label class="inline-check">
+            <input id="tokenizerProbe" type="checkbox">
+            <span>附加 Dubias Tokenizer 分词器探针</span>
+          </label>
+          <label class="inline-check">
+            <input id="includeExhausted" type="checkbox">
+            <span>允许手动勾选额度已用完账号</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="detail-section">
+        <div class="detail-section-head">
+          <h3>管理权限（Admin Key）</h3>
+          <span id="settingsAdminPill" class="pill" data-status="review">只读模式</span>
+        </div>
+        <p class="muted">写入 <code id="adminKeyPathHint">~/.config/magpie/modeldial-detector/admin-key</code> 或设置环境变量 <code>MAGPIE_MODELDIAL_ADMIN_KEY</code> 即可开启启停管理。</p>
+        <div>
+          <button id="copyAdminKeyHintBtn" class="compact-btn" type="button">复制路径提示</button>
+        </div>
+      </section>
+
+      <section class="detail-section" id="blockedSection">
+        <div class="detail-section-head">
+          <h3>已屏蔽账号</h3>
+          <span id="blockedCountBadge" class="tag-soft mono">0</span>
+        </div>
+        <ul id="blockedList" class="blocked-list"></ul>
+        <p id="blockedEmpty" class="muted">暂无已屏蔽账号。</p>
+      </section>
+    </div>
+    <div class="modal-foot">
+      <button id="doneSettingsDialogBtn" type="button">关闭</button>
+      <button id="saveSettingsBtn" class="primary" type="button" disabled>保存设置</button>
+    </div>
+  </dialog>
+
+  <!-- Header Modal 2: Scheduled Inspection (Beijing Time Cron) -->
+  <dialog id="scheduleDialog" class="modal-dialog modal-sm" aria-labelledby="scheduleDialogTitle">
+    <div class="modal-head">
+      <div class="detail-title-row">
+        <h2 id="scheduleDialogTitle">定时巡检（北京时间）</h2>
+        <span id="scheduleStatusPill" class="pill" data-status="unsupported">已关闭</span>
+      </div>
+      <button id="closeScheduleDialogBtn" class="icon-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="cronPresets" class="preset-bar" role="group" aria-label="巡检预设">
+        <button type="button" class="mini-pill" data-cron="0 8,12,18 * * *">8/12/18 点</button>
+        <button type="button" class="mini-pill" data-cron="0 */6 * * *">每 6 小时</button>
+        <button type="button" class="mini-pill" data-cron="0 22 * * *">每晚 22 点</button>
+        <button type="button" class="mini-pill" data-cron="">停用巡检</button>
+      </div>
+      <label class="field">
+        <span>5 字段 Cron（留空关闭，沿用当前已选账号与模型）</span>
+        <input id="cronInput" class="mono" type="text" maxlength="128" placeholder="0 8,12,18 * * *" autocomplete="off" spellcheck="false" disabled>
+      </label>
+      <p id="scheduleMeta" class="muted"></p>
+    </div>
+    <div class="modal-foot">
+      <button id="doneScheduleDialogBtn" type="button">关闭</button>
+      <button id="saveScheduleBtn" class="primary" type="button" disabled>保存巡检</button>
+    </div>
+  </dialog>
+
+  <!-- Header Modal 3: Fingerprint Bank Status & Auto-Sync -->
+  <dialog id="bankDialog" class="modal-dialog modal-lg" aria-labelledby="bankDialogTitle">
+    <div class="modal-head">
+      <h2 id="bankDialogTitle">指纹库与自动同步</h2>
+      <button id="closeBankDialogBtn" class="icon-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="bankSummaryMeta" class="bank-meta-bar"></div>
+      <div id="bankCards" class="bank-grid"></div>
+
+      <section class="sync-config-card" aria-labelledby="syncConfigTitle">
+        <div class="sync-config-head">
+          <h3 id="syncConfigTitle">自动同步策略</h3>
+          <span id="bankPendingBadge" class="pill" data-status="running" hidden>批次结束后热切换</span>
+        </div>
+        <div class="sync-config-row">
+          <label class="inline-check strong-check">
+            <input id="bankSyncEnabled" type="checkbox" checked>
+            <span>后台定时自动同步</span>
+          </label>
+          <label class="inline-field">
+            <span>周期</span>
+            <span class="select-shell compact-select">
+              <select id="bankSyncInterval">
+                <option value="0">手动</option>
+                <option value="6">6 小时</option>
+                <option value="12">12 小时</option>
+                <option value="24">24 小时</option>
+                <option value="72">72 小时</option>
+              </select>
+            </span>
+          </label>
+          <button id="saveBankSyncBtn" class="compact-btn" type="button">保存策略</button>
+        </div>
+        <div class="sync-sources-row">
+          <span class="muted">来源：</span>
+          <label class="inline-check"><input type="checkbox" class="bank-source-chk" value="modeldial" checked><span>ModelDial</span></label>
+          <label class="inline-check"><input type="checkbox" class="bank-source-chk" value="dubias" checked><span>Dubias</span></label>
+          <label class="inline-check"><input type="checkbox" class="bank-source-chk" value="modeltrace" checked><span>ModelTrace</span></label>
+        </div>
+      </section>
+
+      <div id="bankUpdateStatus" class="notice-inline" role="status" hidden></div>
+    </div>
+    <div class="modal-foot">
+      <div class="inline-btn-group">
+        <button id="doneBankDialogBtn" type="button">关闭</button>
+        <button id="refreshBanksBtn" class="compact-btn" type="button">刷新</button>
+        <button id="resetBanksBtn" class="compact-btn danger" type="button">恢复内置库</button>
+      </div>
+      <div class="modal-foot-right">
+        <button id="updateBanksBtn" class="primary" type="button">立即同步</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Detail Drawer: Full 3-Engine Diagnostics, Tokenizer, Thresholds, Telemetry -->
+  <dialog id="detailDialog" class="modal-dialog modal-drawer" aria-labelledby="detailDialogTitle">
+    <div class="modal-head">
+      <div class="detail-head-copy">
+        <div class="detail-title-row">
+          <h2 id="detailDialogTitle">详细诊断</h2>
+          <span id="detailVerdictPill" class="pill"></span>
+        </div>
+        <p id="detailSubtitle" class="muted mono"></p>
+      </div>
+      <button id="closeDetailDialogBtn" class="icon-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div id="detailContent" class="modal-body detail-body"></div>
+    <div class="modal-foot">
+      <div class="inline-btn-group">
+        <button id="doneDetailDialogBtn" type="button">关闭</button>
+        <button id="copyRowJsonBtn" class="compact-btn" type="button">复制诊断 JSON</button>
+      </div>
+      <div class="modal-foot-right">
+        <button id="rerunDetailBtn" class="primary" type="button" hidden>复测</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Report Preview & Batch Diff Dialog -->
+  <dialog id="reportDialog" class="modal-dialog modal-xl" aria-labelledby="reportDialogTitle">
+    <div class="modal-head">
+      <div>
+        <h2 id="reportDialogTitle">汇报预览与对比</h2>
+        <p id="reportDialogSub" class="muted"></p>
+      </div>
+      <button id="closeReportDialogBtn" class="icon-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-tabs" role="tablist" aria-label="汇报视图">
+      <button type="button" role="tab" class="modal-tab" data-tab="markdown" aria-selected="true">Markdown</button>
+      <button type="button" role="tab" class="modal-tab" data-tab="text" aria-selected="false">纯文本</button>
+      <button type="button" role="tab" class="modal-tab" data-tab="diff" aria-selected="false">批次对比</button>
+      <div class="modal-tab-tools">
+        <label class="inline-check">
+          <input id="reportMaskAccounts" type="checkbox">
+          <span>账号脱敏</span>
+        </label>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div id="reportTabMarkdown" class="report-pane">
+        <pre id="reportMarkdownPre" class="code-preview mono"></pre>
+      </div>
+      <div id="reportTabText" class="report-pane" hidden>
+        <pre id="reportTextPre" class="code-preview mono"></pre>
+      </div>
+      <div id="reportTabDiff" class="report-pane" hidden>
+        <div class="diff-controls">
+          <label class="inline-field">
+            <span>基线批次</span>
+            <span class="select-shell compact-select">
+              <select id="diffBaselineSelect"><option value="">自动选上一已完成批次</option></select>
+            </span>
+          </label>
+        </div>
+        <div id="diffSummaryBar" class="diff-summary-bar"></div>
+        <ul id="diffChangeList" class="diff-list"></ul>
+        <p id="diffEmpty" class="empty-inline muted" hidden></p>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button id="doneReportDialogBtn" type="button">关闭</button>
+      <div class="inline-btn-group">
+        <button id="dialogCopyTextBtn" class="compact-btn" type="button">复制纯文本</button>
+        <button id="dialogDownloadJsonBtn" class="compact-btn" type="button">下载 JSON</button>
+        <button id="dialogDownloadCsvBtn" class="compact-btn" type="button">下载 CSV</button>
+        <button id="dialogCopyMdBtn" class="compact-btn primary" type="button">复制 MD</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Mini Dialog: Save Quick Group -->
+  <dialog id="groupDialog" class="modal-dialog modal-sm" aria-labelledby="groupDialogTitle">
+    <div class="modal-head">
+      <h2 id="groupDialogTitle">保存快捷分组</h2>
+      <button id="closeGroupDialogBtn" class="icon-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <p id="groupDialogSummary" class="muted"></p>
+      <label class="field">
+        <span>分组名称</span>
+        <input id="groupNameInput" type="text" maxlength="40" placeholder="如：主力 Codex / 核心模型" autocomplete="off">
+      </label>
+    </div>
+    <div class="modal-foot">
+      <button id="cancelGroupBtn" type="button">取消</button>
+      <button id="confirmGroupBtn" class="primary" type="button">保存</button>
+    </div>
+  </dialog>
+
+  <!-- Mini Dialog: Edit Account Note -->
+  <dialog id="noteDialog" class="modal-dialog modal-sm" aria-labelledby="noteDialogTitle">
+    <div class="modal-head">
+      <h2 id="noteDialogTitle">编辑账号备注</h2>
+      <button id="closeNoteDialogBtn" class="icon-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <p id="noteAccountLabel" class="confirm-highlight"></p>
+      <label class="field">
+        <span>手动备注（自动备注永不覆盖）</span>
+        <input id="manualNoteInput" type="text" maxlength="120" placeholder="输入自定义备注，留空清除" autocomplete="off">
+      </label>
+      <div id="autoNotePreviewBox" class="auto-note-box" hidden>
+        <span class="muted">当前自动备注：<strong id="autoNotePreviewText"></strong></span>
+        <label class="inline-check">
+          <input id="clearAutoNoteChk" type="checkbox">
+          <span>同时清空自动备注</span>
+        </label>
+      </div>
+      <div id="magpieAliasNoteBox" class="auto-note-box" hidden>
+        <div id="magpieSyncedAliasRow" class="magpie-alias-note-row" hidden>
+          <span class="muted">Magpie 别名：<strong id="magpieSyncedAliasPreview" class="mono"></strong></span>
+          <button id="clearSingleMagpieAliasBtn" class="compact-btn danger" type="button">还原该账号 Magpie 别名</button>
+        </div>
+        <label class="inline-check">
+          <input id="syncNoteToMagpieChk" type="checkbox">
+          <span>同时更新 Magpie 账号卡片别名</span>
+        </label>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button id="cancelNoteBtn" type="button">取消</button>
+      <button id="saveNoteBtn" class="primary" type="button">保存备注</button>
+    </div>
+  </dialog>
+
+  <!-- Per-Account Block Confirmation -->
+  <dialog id="confirmBlockDialog" class="modal-dialog modal-sm" aria-labelledby="confirmBlockTitle">
+    <div class="modal-head">
+      <h2 id="confirmBlockTitle">确认屏蔽账号</h2>
+    </div>
+    <div class="modal-body">
+      <p id="confirmBlockLabel" class="confirm-highlight"></p>
+      <p id="confirmBlockReason" class="muted"></p>
+      <p class="warn-box">停用后该账号退出正常路由，可在「设置 → 已屏蔽账号」恢复。</p>
+    </div>
+    <div class="modal-foot">
+      <button id="cancelBlockBtn" type="button" autofocus>取消</button>
+      <button id="applyBlockBtn" class="danger" type="button">确认屏蔽</button>
+    </div>
+  </dialog>
+
+  <!-- Enable / Enable-Only Confirmation -->
+  <dialog id="confirmEnableDialog" class="modal-dialog modal-sm" aria-labelledby="confirmEnableTitle">
+    <div class="modal-head">
+      <h2 id="confirmEnableTitle">启用选中账号</h2>
+    </div>
+    <div class="modal-body">
+      <p id="confirmEnableSummary" class="confirm-highlight"></p>
+      <p id="confirmEnableWarning" class="warn-box" hidden></p>
+      <ul id="confirmEnableList" class="confirm-account-list"></ul>
+    </div>
+    <div class="modal-foot">
+      <button id="cancelEnableBtn" type="button" autofocus>取消</button>
+      <button id="applyEnableBtn" class="primary" type="button">确认</button>
+    </div>
+  </dialog>
+
+  <!-- Revert Magpie Aliases Confirmation -->
+  <dialog id="confirmClearAliasesDialog" class="modal-dialog modal-sm" aria-labelledby="confirmClearAliasesTitle">
+    <div class="modal-head">
+      <h2 id="confirmClearAliasesTitle">还原 Magpie 原别名</h2>
+    </div>
+    <div class="modal-body">
+      <p id="confirmClearAliasesSummary" class="confirm-highlight"></p>
+      <p class="muted">仅移除本插件追加的尾部 <code>[状态]</code> 标签：原有自定义别名的账号将恢复原别名，原本无别名的账号将清空别名并恢复邮箱显示。</p>
+    </div>
+    <div class="modal-foot">
+      <button id="cancelClearAliasesBtn" type="button" autofocus>取消</button>
+      <button id="applyClearAliasesBtn" class="danger" type="button">确认还原</button>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,72 @@
+{
+  "schema": "magpie-modeldial-detector-vendor-v1",
+  "syncedAt": "2026-12-27T06:38:19.289Z",
+  "sources": {
+    "modeldial": {
+      "homepage": "https://modeldial.com/model-detector?product=codex&from=status",
+      "rulesVersion": "v2-20261028",
+      "builtAt": "2026-12-22T07:32:45.044Z",
+      "modelCount": 89,
+      "supplementalModelCount": 18,
+      "detector": {
+        "file": "data/detector.bin.gz",
+        "gzipBytes": 8166902,
+        "rawBytes": 13127708,
+        "rawSha256": "3910a6041914fdcee18b55bbd7e210a1d59164087365d81e934023549a8b0a82"
+      },
+      "primary": {
+        "file": "data/primary.json",
+        "rawBytes": 10189,
+        "rawSha256": "79e35aca9f52a8911ca3b771cd3d8553c33886e2750f66dd6b4960655b6e0dec"
+      },
+      "supplemental": {
+        "file": "data/modeldial-modeltrace.json.gz",
+        "gzipBytes": 253795,
+        "rawBytes": 931426,
+        "rawSha256": "f267d0513aa06981d024ec5394746fceddf44e4e8a75fa6bf8304255f4b32d6d"
+      },
+      "rulesV2": {
+        "file": "data/modeldial-v2-rules.json",
+        "rawSha256": "4f9ae9f7f50a798fd57560e66b043d7bf111d791536b0e838d7feaa6bf1973f7"
+      }
+    },
+    "dubias": {
+      "repo": "https://github.com/Ikaleio/dubias",
+      "branch": "main",
+      "builtAt": "2026-12-22T07:32:45.044Z",
+      "modelCount": 89,
+      "sharesDetectorWithModelDial": true,
+      "detector": {
+        "file": "data/detector.bin.gz",
+        "rawBytes": 13127708,
+        "rawSha256": "3910a6041914fdcee18b55bbd7e210a1d59164087365d81e934023549a8b0a82"
+      },
+      "primary": {
+        "file": "data/primary.json",
+        "rawSha256": "79e35aca9f52a8911ca3b771cd3d8553c33886e2750f66dd6b4960655b6e0dec"
+      },
+      "tokenizer": {
+        "file": "data/dubias-tokenizer-bank.json.gz",
+        "generatedAt": "2026-09-30",
+        "classes": 62,
+        "probes": 72,
+        "gzipBytes": 19253,
+        "rawBytes": 78722,
+        "rawSha256": "6dbf15a693deabfc36c4dfab9da64e9cdeee518f54eecf9cc69567ff5af26723"
+      }
+    },
+    "modeltrace": {
+      "repo": "https://github.com/xqy2006/ModelTrace",
+      "branch": "main",
+      "schema": "absolute-dominance-v6-bank",
+      "builtAt": "2026-12-23T06:52:19.315977+00:00",
+      "modelCount": 23,
+      "bank": {
+        "file": "data/modeltrace-v6-bank.json.gz",
+        "gzipBytes": 2207199,
+        "rawBytes": 3067754,
+        "rawSha256": "8d5484b9e67df606d9bf00e59525be43c03386760176a13c42d92d37f723334a"
+      }
+    }
+  }
+}

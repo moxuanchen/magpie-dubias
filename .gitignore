@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Local runtime state, databases & private secrets
+*.sqlite
+*.sqlite*
+*.db
+*.db-*
+admin-key
+external-keys.json
+.env
+.env*
+
+# Logs, coverage & temporary files
+*.log
+npm-debug.log*
+coverage/
+tmp/
+.tmp/
+*.tmp
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo

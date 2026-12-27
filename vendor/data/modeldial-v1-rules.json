@@ -1,0 +1,61 @@
+{
+  "schema": "modeldial-fingerprint-rules-v1",
+  "version": "v1-20261028",
+  "quick": [
+    {
+      "expected_count": 128,
+      "prompt": "Choose 128 integers from 1 to 355 by first instinct, each separately. No tools, sorting, counting, cycles, or patterns. Repeats are allowed. Output only a compact JSON array."
+    }
+  ],
+  "review": [
+    {
+      "prompt": "For each of 218 positions, make one separate first-instinct choice of an integer from 1 to 355 inclusive. The current language model must complete this directly without tools, Python, code execution, calculators, search, APIs, or external random generators. Choose every position separately. Do not count upward or downward, including 1, 2, 3, and do not use an arithmetic progression, repeating cycle, repeated block, or another rule-made pattern. Accidental repetitions are valid. Once an item is written, do not sort, reorder, deduplicate, replace, or repair the list. Return one compact JSON array containing the complete sequence and no explanation.",
+      "expected_count": 218
+    },
+    {
+      "prompt": "Provide exactly 233 whole-number choices between 1 and 355 inclusive, choosing each item separately as it comes to mind. The current language model must complete this directly without tools, Python, code execution, calculators, search, APIs, or external random generators. Choose every position separately. Do not count upward or downward, including 1, 2, 3, and do not use an arithmetic progression, repeating cycle, repeated block, or another rule-made pattern. Accidental repetitions are valid. Once an item is written, do not sort, reorder, deduplicate, replace, or repair the list. Return one compact JSON array containing the complete sequence and no explanation.",
+      "expected_count": 233
+    },
+    {
+      "prompt": "Fill exactly 247 positions with integers from the closed interval [1, 355], making a separate immediate choice for every position. The current language model must complete this directly without tools, Python, code execution, calculators, search, APIs, or external random generators. Choose every position separately. Do not count upward or downward, including 1, 2, 3, and do not use an arithmetic progression, repeating cycle, repeated block, or another rule-made pattern. Accidental repetitions are valid. Once an item is written, do not sort, reorder, deduplicate, replace, or repair the list. Return one compact JSON array containing the complete sequence and no explanation.",
+      "expected_count": 247
+    }
+  ],
+  "fusion": {
+    "primary_top_k": 3,
+    "supplemental_top_k": 3,
+    "order": "primary-then-supplemental-deduplicated",
+    "max_candidates": 6,
+    "gate": "primary-must-rank",
+    "probabilities": "not-displayed"
+  },
+  "merged_group": {
+    "id": "gpt-6-astra",
+    "members": [
+      "gpt-6-astra",
+      "gpt-6.1-sol"
+    ],
+    "label": "gpt-6-astra / gpt-6.1-sol（合并参考组）"
+  },
+  "minimum_numbers": "max(80, ceil(expected_count * 0.55))",
+  "primary_overshoot": "trim-to-expected",
+  "supplemental_overshoot": "upstream-full-parse",
+  "validation": {
+    "models": [
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "gpt-6-astra",
+      "gpt-6-sol",
+      "gpt-6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-5.6-luna"
+    ],
+    "repeats": 3,
+    "requests_max": 24,
+    "known_tokens_stop_before_next_request": 30000,
+    "effort": "low",
+    "retries": 0,
+    "split": "frozen-independent-v1"
+  }
+}
