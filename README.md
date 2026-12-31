@@ -2,8 +2,8 @@
 
 > **English Summary**: Zero-dependency triple-engine LLM fingerprint batch detector (**ModelDial × Dubias × ModelTrace**) for [Magpie](https://usemagpie.ai). Supports batch detection across Magpie subscription/API accounts, external OpenAI/Anthropic relays, and keyless manual blind checks — with auto-syncing fingerprint banks, rate-limit/quota auto-skip, and safe native Magpie account alias sync. Runs natively on **Windows / macOS / Linux** under both **Magpie Bun** and **Node.js ≥ 22**.
 >
-> **Quick Install**: `magpie plugin add github:q864240614-jpg/magpie-plugin-modeldial-detector`  
-> **Share Link**: [`https://usemagpie.ai/p/github/q864240614-jpg/magpie-plugin-modeldial-detector`](https://usemagpie.ai/p/github/q864240614-jpg/magpie-plugin-modeldial-detector)
+> **Quick Install**: `magpie plugin add github:moxuanchen/magpie-dubias`  
+> **Share Link**: [`https://usemagpie.ai/p/github/moxuanchen/magpie-dubias`](https://usemagpie.ai/p/github/moxuanchen/magpie-dubias)
 
 面向本地 **Magpie** 网关的零依赖三引擎模型指纹批检插件，原生兼容 **Windows / macOS / Linux** 与 **Magpie 内置 Bun / Node.js ≥ 22**。支持 **Magpie 多供应商账号批检**、**外部 API / 中转站实测** 与 **免 Key 手动盲测**，默认服务端口 `45678`（可在 Magpie 插件选项中自定义）。
 
@@ -16,22 +16,22 @@
 在终端直接执行：
 
 ```bash
-magpie plugin add github:q864240614-jpg/magpie-plugin-modeldial-detector
+magpie plugin add github:moxuanchen/magpie-dubias
 ```
 
 或直接打开 Magpie 分享链接：
 
-- 网页引导页：[`https://usemagpie.ai/p/github/q864240614-jpg/magpie-plugin-modeldial-detector`](https://usemagpie.ai/p/github/q864240614-jpg/magpie-plugin-modeldial-detector)
-- 协议直达：`magpie://plugin?name=github:q864240614-jpg/magpie-plugin-modeldial-detector`
+- 网页引导页：[`https://usemagpie.ai/p/github/moxuanchen/magpie-dubias`](https://usemagpie.ai/p/github/moxuanchen/magpie-dubias)
+- 协议直达：`magpie://plugin?name=github:moxuanchen/magpie-dubias`
 
 安装并启用后，在 Magpie 界面侧边栏打开 **「模型指纹批检」** 即可使用。
 
 ### 方式二：从本地克隆安装（开发 / 离线部署）
 
 ```bash
-git clone https://github.com/q864240614-jpg/magpie-plugin-modeldial-detector.git
+git clone https://github.com/moxuanchen/magpie-dubias.git
 magpie plugin add --yes "<插件目录>"
-magpie plugin on magpie-plugin-modeldial-detector
+magpie plugin on magpie-dubias
 ```
 
 Windows 用户也可在克隆后的插件根目录运行一键安装与核验脚本：
@@ -163,7 +163,7 @@ bun test test
 ## 目录结构
 
 ```text
-magpie-plugin-modeldial-detector/
+magpie-dubias/
 ├── package.json                 # Magpie 页面插件清单与市场元数据
 ├── LICENSE                      # 标准 MIT License
 ├── SECURITY.md                  # 安全架构与漏洞反馈说明

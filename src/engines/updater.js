@@ -36,7 +36,7 @@ export const DEFAULT_UPSTREAM_ENDPOINTS = Object.freeze({
   }),
 });
 
-const USER_AGENT = 'magpie-plugin-modeldial-detector/1.0';
+const USER_AGENT = 'magpie-dubias/1.0';
 const FETCH_TIMEOUT_MS = 45_000;
 const MAX_DOWNLOAD_BYTES = 80 * 1024 * 1024;
 

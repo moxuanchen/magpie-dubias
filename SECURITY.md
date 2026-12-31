@@ -2,7 +2,7 @@
 
 ## Security Architecture / 安全设计
 
-`magpie-plugin-modeldial-detector` runs strictly as a local loopback service and enforces defense-in-depth boundaries by default:
+`magpie-dubias` runs strictly as a local loopback service and enforces defense-in-depth boundaries by default:
 
 - **Loopback-Only Binding**: The HTTP server binds strictly to `127.0.0.1` and enforces loopback `Host` header validation (DNS rebinding guard), `Origin` verification, and a 43-character cryptographic per-process page token (`X-ModelDial-Page`).
 - **Strict CSP & Zero XSS Sinks**: Served HTML enforces `default-src 'none'`, disallows `unsafe-inline` / `unsafe-eval`, uses zero external CDNs, and constructs all DOM elements programmatically without `innerHTML`, `outerHTML`, `insertAdjacentHTML`, or `eval`.
@@ -15,5 +15,5 @@
 
 If you discover a security vulnerability, **please do not disclose secret exploits or sensitive credentials publicly**.
 
-- Preferred: Open a private report via [GitHub Security Advisories](https://github.com/q864240614-jpg/magpie-plugin-modeldial-detector/security/advisories/new).
-- Alternatively: Open an issue on [GitHub Issues](https://github.com/q864240614-jpg/magpie-plugin-modeldial-detector/issues) without including any private keys, tokens, or personal account identifiers.
+- Preferred: Open a private report via [GitHub Security Advisories](https://github.com/moxuanchen/magpie-dubias/security/advisories/new).
+- Alternatively: Open an issue on [GitHub Issues](https://github.com/moxuanchen/magpie-dubias/issues) without including any private keys, tokens, or personal account identifiers.

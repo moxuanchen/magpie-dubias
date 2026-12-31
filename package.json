@@ -1,5 +1,5 @@
 {
-  "name": "magpie-plugin-modeldial-detector",
+  "name": "magpie-dubias",
   "version": "1.0.1",
   "description": "Triple-engine LLM fingerprint batch detector (ModelDial × Dubias × ModelTrace) for Magpie accounts, external API relays, and manual blind checks.",
   "type": "module",
@@ -7,11 +7,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/q864240614-jpg/magpie-plugin-modeldial-detector.git"
+    "url": "git+https://github.com/moxuanchen/magpie-dubias.git"
   },
-  "homepage": "https://github.com/q864240614-jpg/magpie-plugin-modeldial-detector#readme",
+  "homepage": "https://github.com/moxuanchen/magpie-dubias#readme",
   "bugs": {
-    "url": "https://github.com/q864240614-jpg/magpie-plugin-modeldial-detector/issues"
+    "url": "https://github.com/moxuanchen/magpie-dubias/issues"
   },
   "engines": {
     "node": ">=22.0.0"

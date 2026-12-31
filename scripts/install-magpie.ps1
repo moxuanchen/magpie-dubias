@@ -39,7 +39,7 @@ try {
 }
 
 $PluginDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$ExpectedPkgName = 'magpie-plugin-modeldial-detector'
+$ExpectedPkgName = 'magpie-dubias'
 if ([string]::IsNullOrWhiteSpace($ConfigDir)) {
     $homeBase = if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) { $env:USERPROFILE } else { $HOME }
     $ConfigDir = Join-Path $homeBase '.config\magpie'

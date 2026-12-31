@@ -505,7 +505,7 @@ function startInMagpie(directory, port, remaining) {
 }
 
 export default {
-  id: 'magpie-plugin-modeldial-detector',
+  id: 'magpie-dubias',
   async server(input, options = {}) {
     const port = Number(options.port ?? DEFAULT_PORT);
     if (Number.isInteger(port) && port >= 1024 && port <= 65535) {
