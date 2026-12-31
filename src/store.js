@@ -198,8 +198,8 @@ export function createStore(dbPath, { keyVaultPath } = {}) {
       origin TEXT NOT NULL,
       slot TEXT UNIQUE,
       mode TEXT,
-      engineMode TEXT NOT NULL DEFAULT 'ensemble',
-      protocol TEXT NOT NULL DEFAULT 'adaptive128',
+      engineMode TEXT NOT NULL DEFAULT 'dubias',
+      protocol TEXT NOT NULL DEFAULT 'multilingual3',
       tokenizerProbe INTEGER NOT NULL DEFAULT 0,
       bank TEXT NOT NULL,
       startedAt INTEGER NOT NULL,
@@ -285,8 +285,8 @@ export function createStore(dbPath, { keyVaultPath } = {}) {
   }
 
   ensureColumn('runs', 'source', "TEXT NOT NULL DEFAULT 'magpie'");
-  ensureColumn('runs', 'engineMode', "TEXT NOT NULL DEFAULT 'ensemble'");
-  ensureColumn('runs', 'protocol', "TEXT NOT NULL DEFAULT 'adaptive128'");
+  ensureColumn('runs', 'engineMode', "TEXT NOT NULL DEFAULT 'dubias'");
+  ensureColumn('runs', 'protocol', "TEXT NOT NULL DEFAULT 'multilingual3'");
   ensureColumn('runs', 'tokenizerProbe', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('rows', 'source', "TEXT NOT NULL DEFAULT 'magpie'");
   ensureColumn('rows', 'kind', "TEXT NOT NULL DEFAULT 'account'");
@@ -451,8 +451,8 @@ export function createStore(dbPath, { keyVaultPath } = {}) {
           value.origin ?? 'manual',
           value.slot ?? null,
           value.mode ?? null,
-          value.engineMode ?? 'ensemble',
-          value.protocol ?? 'adaptive128',
+          value.engineMode ?? 'dubias',
+          value.protocol ?? 'multilingual3',
           value.tokenizerProbe ? 1 : 0,
           value.bank ?? 'unknown',
           value.startedAt,

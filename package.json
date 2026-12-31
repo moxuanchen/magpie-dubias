@@ -1,7 +1,7 @@
 {
   "name": "magpie-dubias",
   "version": "1.0.1",
-  "description": "Triple-engine LLM fingerprint batch detector (ModelDial × Dubias × ModelTrace) for Magpie accounts, external API relays, and manual blind checks.",
+  "description": "Dubias LLM fingerprint batch detector (89+ models, WASM rerank, Bayesian tokenizer probe) for Magpie accounts, external API relays, and manual blind checks.",
   "type": "module",
   "main": "./src/index.js",
   "license": "MIT",
@@ -21,9 +21,7 @@
     "magpie-page",
     "opencode-plugin",
     "model-fingerprint",
-    "modeldial",
-    "dubias",
-    "modeltrace"
+    "dubias"
   ],
   "files": [
     "LICENSE",
@@ -40,10 +38,10 @@
     "sync-upstream": "node scripts/sync-upstream.mjs"
   },
   "magpie": {
-    "name": "模型指纹批检 (ModelDial × Dubias × ModelTrace)",
+    "name": "模型指纹批检 (Dubias)",
     "summary": {
-      "zh": "三引擎（ModelDial + Dubias + ModelTrace）模型指纹批检：支持自选 Magpie 账号、外部中转站与免 Key 手动盲测，自动同步指纹库、跳过限流并同步 Magpie 账号别名。",
-      "en": "Triple-engine (ModelDial + Dubias + ModelTrace) model fingerprint detector for Magpie accounts, external API relays, and manual checks, with auto-syncing banks and native alias sync."
+      "zh": "Dubias 模型指纹批检：支持 89+ 模型共享指纹库、WASM 重排与可选贝叶斯分词器探针，覆盖 Magpie 账号、外部中转站与免 Key 手动盲测，自动同步指纹库与账号别名。",
+      "en": "Dubias model fingerprint detector (89+ models, WASM rerank, optional Bayesian tokenizer probe) for Magpie accounts, external API relays, and manual checks, with auto-syncing banks and native alias sync."
     },
     "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiBmaWxsPSJub25lIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSI2NCIgeTI9IjY0IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMGYxNzJhIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMWUzYThhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTE2IDM4YTE2IDE2IDAgMSAxIDMyIDAiIHN0cm9rZT0iIzM4YmRmOCIgc3Ryb2tlLXdpZHRoPSIzLjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjxwYXRoIGQ9Ik0yMiAzOWExMCAxMCAwIDEgMSAyMCAwIiBzdHJva2U9IiNhNWYzZmMiIHN0cm9rZS13aWR0aD0iMy41IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48cGF0aCBkPSJNMjggNDBhNCA0IDAgMSAxIDggMCIgc3Ryb2tlPSIjZjhmYWZjIiBzdHJva2Utd2lkdGg9IjMuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PGxpbmUgeDE9IjMyIiB5MT0iNDAiIHgyPSI0MyIgeTI9IjI1IiBzdHJva2U9IiMyMmM1NWUiIHN0cm9rZS13aWR0aD0iMy41IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjQwIiByPSIzIiBmaWxsPSIjZjhmYWZjIi8+PGNpcmNsZSBjeD0iMjAiIGN5PSI0OSIgcj0iMi41IiBmaWxsPSIjMzhiZGY4Ii8+PGNpcmNsZSBjeD0iMzIiIGN5PSI0OSIgcj0iMi41IiBmaWxsPSIjYTVmM2ZjIi8+PGNpcmNsZSBjeD0iNDQiIGN5PSI0OSIgcj0iMi41IiBmaWxsPSIjMjJjNTVlIi8+PC9zdmc+",
     "page": {

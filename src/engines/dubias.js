@@ -4,8 +4,40 @@ import { parseNumbers } from '../../vendor/code/fingerprint-core.mjs';
 import { analyzeSharedOutputs } from '../../vendor/code/shared-detector.mjs';
 import { prepareRerank, isRerankReady } from '../../vendor/code/rerank-runtime.mjs';
 import { generateChallenges as generateDubiasChallenges } from '../../vendor/code/challenge-dubias.mjs';
-import { normalizeModelId as vendorNormalizeModelId } from '../../vendor/code/modeldial-alignment.mjs';
 import { loadBankSourceFiles } from './updater.js';
+
+const RELEASE_DATE = /[-_.]?20\d{2}[-_.]?\d{2}[-_.]?\d{2}$/;
+const TAG_PREFIX = /^(?:\[[^\]]*\]|【[^】]*】)\s*/u;
+
+export function normalizeModelId(id) {
+  if (typeof id !== 'string') return '';
+  let value = id.trim().toLowerCase().replace(TAG_PREFIX, '');
+  value = value.replace(/:[^/]+$/, '');
+  value = value.slice(value.lastIndexOf('/') + 1).replace(/_/g, '-').replace(RELEASE_DATE, '');
+  while (/\d-\d/.test(value)) value = value.replace(/(\d)-(\d)/g, '$1.$2');
+  return value;
+}
+
+function buildMergedGroupMaps(primary) {
+  const memberToGroup = new Map();
+  const idToGroup = new Map();
+  for (const m of primary?.models || []) {
+    if (m.id === 'gpt-6-astra' || String(m.display_name || '').includes('6.1-sol')) {
+      const members = [...new Set([m.id, 'gpt-6.1-sol'])];
+      const group = {
+        id: String(m.id),
+        members,
+        label: m.display_name || `${members.join(' / ')}（合并参考组）`,
+      };
+      idToGroup.set(group.id, group);
+      for (const member of members) {
+        memberToGroup.set(member, group);
+        memberToGroup.set(normalizeModelId(member), group);
+      }
+    }
+  }
+  return { groups: [...idToGroup.values()], memberToGroup, idToGroup };
+}
 
 // ============================================================================
 // Dubias Bayesian Open-Set Tokenizer Probe (faithful JS port of Ikaleio/dubias
@@ -400,25 +432,26 @@ export class DubiasEngine {
     this.tokenizerBank = null;
     this.updatedAt = null;
     this.modelLookup = new Map();
+    this.mergedMaps = { groups: [], memberToGroup: new Map(), idToGroup: new Map() };
     this.classById = new Map();
     this.probeById = new Map();
   }
 
-  async init({ dataDir = null, fallbackModelDialAssets = null } = {}) {
+  async init({ dataDir = null } = {}) {
     await prepareRerank();
     const assets = loadBankSourceFiles('dubias', dataDir);
     this.origin = assets.origin;
-    this.detector = assets.detector || fallbackModelDialAssets?.detector || null;
-    this.detectorSha256 = assets.detectorSha256 || fallbackModelDialAssets?.detectorSha256 || null;
-    this.primary = assets.primary || fallbackModelDialAssets?.primary || null;
+    this.detector = assets.detector || null;
+    this.detectorSha256 = assets.detectorSha256 || null;
+    this.primary = assets.primary || null;
     this.tokenizerBank = assets.tokenizerBank;
     this.updatedAt = assets.updatedAt;
 
+    this.mergedMaps = buildMergedGroupMaps(this.primary);
     this.modelLookup = new Map();
     for (const m of this.primary?.models || []) {
       this.modelLookup.set(m.id, m.id);
-      this.modelLookup.set(vendorNormalizeModelId(m.id), m.id);
-      // Support merged display names such as "gpt-6-astra/6.1-sol"
+      this.modelLookup.set(normalizeModelId(m.id), m.id);
       if (m.id === 'gpt-6-astra' || String(m.display_name || '').includes('6.1-sol')) {
         this.modelLookup.set('gpt-6.1-sol', m.id);
       }
@@ -430,10 +463,24 @@ export class DubiasEngine {
     return this.getMeta();
   }
 
+  getMergedGroups() {
+    return this.mergedMaps.groups;
+  }
+
+  getMergedGroup(modelId) {
+    if (!modelId) return null;
+    return (
+      this.mergedMaps.memberToGroup.get(modelId) ||
+      this.mergedMaps.memberToGroup.get(normalizeModelId(modelId)) ||
+      this.mergedMaps.idToGroup.get(modelId) ||
+      null
+    );
+  }
+
   resolveModelId(rawId) {
     if (!rawId) return null;
     if (this.modelLookup.has(rawId)) return this.modelLookup.get(rawId);
-    const norm = vendorNormalizeModelId(rawId);
+    const norm = normalizeModelId(rawId);
     if (this.modelLookup.has(norm)) return this.modelLookup.get(norm);
     return null;
   }

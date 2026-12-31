@@ -31,11 +31,7 @@ const PHASE_LABELS = {
 };
 
 const ENGINE_MODE_LABELS = {
-  ensemble: '三引擎融合',
-  modeldial_quick: 'ModelDial 快速',
-  modeldial_multilingual: 'MD 多语种',
   dubias: 'Dubias',
-  modeltrace: 'ModelTrace',
 };
 
 const SOURCE_TAGS = {
@@ -130,9 +126,7 @@ function makeTag(text, tone) {
 }
 
 const ENGINE_CODE_NAMES = {
-  MD: 'ModelDial',
   DB: 'Dubias',
-  MT: 'ModelTrace',
 };
 
 function formatEngineTooltip(engines) {
@@ -241,8 +235,8 @@ let chosenModels = null; // null => all supported models
 let lastEstimate = null;
 
 // Settings
-let engineMode = 'ensemble';
-let protocol = 'adaptive128';
+let engineMode = 'dubias';
+let protocol = 'multilingual3';
 let tokenizerProbe = false;
 let includeExhausted = false;
 let skipExhausted = true;
@@ -399,50 +393,17 @@ el('workTabs').addEventListener('click', event => {
 // Engine & Settings Sync
 // =========================================================================
 function syncEngineUi() {
-  for (const btn of el('engineModes').querySelectorAll('button[role="radio"]')) {
-    btn.setAttribute('aria-checked', String(btn.dataset.mode === engineMode));
-  }
-  el('protocolSelect').value = protocol;
   el('tokenizerProbe').checked = tokenizerProbe;
   el('includeExhausted').checked = includeExhausted;
   el('skipExhausted').checked = skipExhausted;
   el('skipRateLimited').checked = skipRateLimited;
   el('autoNote').checked = autoNote;
   el('syncMagpieAlias').checked = syncMagpieAlias;
-
-  const extSel = el('extEngineSelect');
-  if ([...extSel.options].some(o => o.value === engineMode)) extSel.value = engineMode;
   el('extTokenizerProbe').checked = tokenizerProbe;
-
-  const manSel = el('manualEngineSelect');
-  if ([...manSel.options].some(o => o.value === engineMode)) manSel.value = engineMode;
-  el('manualProtocolSelect').value = protocol;
 }
 
-el('engineModes').addEventListener('click', event => {
-  const btn = event.target.closest('button[role="radio"]');
-  if (!btn) return;
-  engineMode = btn.dataset.mode;
-  if (engineMode === 'modeldial_quick') protocol = 'adaptive128';
-  else if (engineMode === 'dubias' || engineMode === 'modeltrace') protocol = 'multilingual3';
-  syncEngineUi();
-  safe(loadPreview);
-});
-
-el('extEngineSelect').addEventListener('change', () => {
-  engineMode = el('extEngineSelect').value;
-  syncEngineUi();
-});
 el('extTokenizerProbe').addEventListener('change', () => {
   tokenizerProbe = el('extTokenizerProbe').checked;
-  syncEngineUi();
-});
-el('manualEngineSelect').addEventListener('change', () => {
-  engineMode = el('manualEngineSelect').value;
-  syncEngineUi();
-});
-el('manualProtocolSelect').addEventListener('change', () => {
-  protocol = el('manualProtocolSelect').value;
   syncEngineUi();
 });
 
@@ -453,7 +414,6 @@ el('saveSettingsBtn').addEventListener('click', () => {
     if (!concEl.reportValidity() || !stagEl.reportValidity()) return;
     const concurrency = Math.max(1, Math.min(6, Math.round(concEl.valueAsNumber || 3)));
     const staggerMs = Math.max(0, Math.min(60_000, Math.round((stagEl.valueAsNumber || 0) * 1000)));
-    protocol = el('protocolSelect').value;
     tokenizerProbe = el('tokenizerProbe').checked;
     includeExhausted = el('includeExhausted').checked;
     skipExhausted = el('skipExhausted').checked;
@@ -1839,7 +1799,6 @@ function countParsedIntegers(text, range = [1, 355]) {
 function renderManualPrompts(challenge) {
   const container = el('manualPromptsContainer');
   container.replaceChildren();
-  el('manualFollowUpBox').hidden = true;
   el('manualResultCard').hidden = true;
   if (!challenge?.prompts?.length) { el('manualSubmitBar').hidden = true; return; }
 
@@ -1849,7 +1808,7 @@ function renderManualPrompts(challenge) {
     const head = document.createElement('div');
     head.className = 'prompt-card-head';
     const title = document.createElement('strong');
-    title.textContent = `第 ${p.round} 轮 · ${p.language || '标准'} (${p.expectedCount || 128} 整数)`;
+    title.textContent = `第 ${p.round} 轮 · ${p.language || 'multi'} (${p.expectedCount || 300} 整数)`;
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'compact-btn accent';
@@ -1891,8 +1850,8 @@ function renderManualPrompts(challenge) {
 el('generateChallengeBtn').addEventListener('click', () => {
   perform(async () => {
     const data = await send('manualChallenge', {
-      engineMode: el('manualEngineSelect').value,
-      protocol: el('manualProtocolSelect').value,
+      engineMode: 'dubias',
+      protocol: 'multilingual3',
       expectedModel: el('manualExpectedModel').value.trim() || undefined,
     });
     renderManualPrompts(data);
@@ -1905,8 +1864,6 @@ el('clearManualRepliesBtn').addEventListener('click', () => {
     area.value = '';
     area.dispatchEvent(new Event('input'));
   }
-  el('manualFollowUpReply').value = '';
-  el('manualFollowUpBox').hidden = true;
   el('manualResultCard').hidden = true;
 });
 
@@ -1922,11 +1879,12 @@ function renderInstantManualResult(res) {
 
   const grid = el('manualResultEngines');
   grid.replaceChildren();
-  const mdPrimary = Array.isArray(ev.modeldial?.primary) ? ev.modeldial.primary[0] : ev.modeldial?.primary;
+  const db = ev.dubias;
   const pairs = [
-    ['ModelDial', ev.modeldial?.available ? (mdPrimary || ev.modeldial.top3?.[0]?.model || '—') : '—'],
-    ['Dubias', ev.dubias?.available ? `${ev.dubias.prediction || '—'} ${pct(ev.dubias.probability)}` : '—'],
-    ['ModelTrace', ev.modeltrace?.available ? `${ev.modeltrace.acceptedModel || ev.modeltrace.prediction || '—'} ${pct(ev.modeltrace.probability)}` : '—'],
+    ['最佳预测', db?.available ? (db.predictionName || db.prediction || '—') : '—'],
+    ['闭集概率', db?.available && typeof db.probability === 'number' ? pct(db.probability) : '—'],
+    ['WASM 重排', db?.available ? (db.rerankUsed ? '已启用' : '未启用') : '—'],
+    ['预期排名', db?.available && db.expectedRank ? `第 ${db.expectedRank} 位` : '—'],
   ];
   for (const [k, v] of pairs) {
     const item = document.createElement('div');
@@ -1941,27 +1899,19 @@ function renderInstantManualResult(res) {
     grid.append(item);
   }
   el('manualResultCard').hidden = false;
-
-  if (res.needsFollowUp && res.followUpPrompt?.prompt) {
-    el('manualFollowUpPrompt').textContent = res.followUpPrompt.prompt;
-    el('manualFollowUpBox').hidden = false;
-  } else {
-    el('manualFollowUpBox').hidden = true;
-  }
 }
 
-async function submitManualReplies(extraReply = null) {
+async function submitManualReplies() {
   const replies = [...document.querySelectorAll('.manual-reply-input')]
-    .map(a => ({ round: Number(a.dataset.round), language: a.dataset.language || undefined, expectedCount: Number(a.dataset.expectedCount) || 128, text: a.value.trim() }))
+    .map(a => ({ round: Number(a.dataset.round), language: a.dataset.language || undefined, expectedCount: Number(a.dataset.expectedCount) || 300, text: a.value.trim() }))
     .filter(r => r.text.length > 0);
-  if (extraReply?.text) replies.push(extraReply);
   if (!replies.length) throw new Error('请粘贴至少 1 条回答');
   const saveToHistory = el('manualSaveHistory').checked;
   const res = await send('manualScore', {
     label: el('manualLabel').value.trim() || '手动盲测',
     expectedModel: el('manualExpectedModel').value.trim() || undefined,
-    engineMode: el('manualEngineSelect').value,
-    protocol: el('manualProtocolSelect').value,
+    engineMode: 'dubias',
+    protocol: 'multilingual3',
     replies,
     saveToHistory,
   });
@@ -1971,18 +1921,6 @@ async function submitManualReplies(extraReply = null) {
 }
 
 el('scoreManualBtn').addEventListener('click', () => perform(() => submitManualReplies()));
-el('copyFollowUpBtn').addEventListener('click', async () => {
-  try { await copyTextSafe(el('manualFollowUpPrompt').textContent); showToast('已复制追问', 'success'); }
-  catch (err) { showToast(err.message || '复制失败', 'error'); }
-});
-el('submitFollowUpBtn').addEventListener('click', () => {
-  perform(async () => {
-    const text = el('manualFollowUpReply').value.trim();
-    if (!text) throw new Error('请粘贴补充轮回答');
-    const fp = lastManualScore?.followUpPrompt || {};
-    await submitManualReplies({ round: fp.round || 2, language: fp.language, expectedCount: fp.expectedCount || 128, text });
-  });
-});
 el('openManualDetailBtn').addEventListener('click', () => {
   if (lastManualScore?.row) detailCtrl.open(lastManualScore.row, { canRerun: false });
 });
@@ -2083,9 +2021,7 @@ function renderKpis(run) {
   el('kpiMatchRate').textContent = matchRateText;
   el('kpiMatchRate').hidden = !matchRateText;
 
-  const agreeText = typeof m.engineAgreementRate === 'number'
-    ? `一致率 ${pct(m.engineAgreementRate)}`
-    : (c.skipped ? `跳过 ${c.skipped}` : '');
+  const agreeText = c.skipped ? `跳过 ${c.skipped}` : '';
   el('kpiAgreement').textContent = agreeText;
   el('kpiAgreement').hidden = !agreeText;
 
@@ -2144,36 +2080,20 @@ function summarizePrimaryCandidate(row) {
   const ev = row.evidence || {};
   const ens = ev.ensemble || {};
   const db = ev.dubias;
-  const mt = ev.modeltrace;
-  const md = ev.modeldial;
 
   let model = ens.topModel || '';
   let probText = '';
-  if (mt?.available && (mt.acceptedModel || mt.prediction)) {
-    if (!model) model = mt.acceptedModel || mt.prediction;
-    if (typeof mt.probability === 'number') probText = pct(mt.probability);
-  }
   if (db?.available && db.prediction) {
     if (!model) model = db.prediction;
-    if (!probText && typeof db.probability === 'number') probText = pct(db.probability);
-  }
-  if (!model && md?.available) {
-    const mdFirst = Array.isArray(md.primary) ? md.primary[0] : md.primary;
-    model = mdFirst || md.top3?.[0]?.model || '';
+    if (typeof db.probability === 'number') probText = pct(db.probability);
+  } else if (!model && Array.isArray(ev.modeldial?.primary)) {
+    model = ev.modeldial.primary[0] || '';
   }
 
   const tags = [];
-  const runCount = Array.isArray(ens.enginesRun)
-    ? ens.enginesRun.length
-    : (typeof ens.enginesRun === 'number' ? ens.enginesRun : 0);
-  if (runCount > 1) {
-    if (ens.enginesAgreed === true) tags.push(`${runCount} 引擎一致`);
-    else if (typeof ens.agreementRate === 'number') tags.push(`一致率 ${pct(ens.agreementRate)}`);
-    else if (ens.enginesAgreed === false) tags.push('引擎存在分歧');
-  }
+  if (db?.rerankUsed) tags.push('WASM 重排');
   if (ev.tokenizer?.claim?.status === 'inconsistent') tags.push('分词不符');
   else if (ev.tokenizer?.claim?.status === 'consistent') tags.push('分词一致');
-  if (mt?.decision === 'reject') tags.push('开集拒判');
   if (row.source === 'magpie' && row.routeVerified === false) tags.push('路由未确认');
   if (typeof row.tokensPerSec === 'number' && row.tokensPerSec > 0) tags.push(`${row.tokensPerSec.toFixed(0)}t/s`);
 
@@ -2580,8 +2500,8 @@ async function refreshState() {
     }
 
     if (!prev && data.settings) {
-      engineMode = data.settings.engineMode || engineMode;
-      protocol = data.settings.protocol || protocol;
+      engineMode = 'dubias';
+      protocol = 'multilingual3';
       tokenizerProbe = Boolean(data.settings.tokenizerProbe);
       includeExhausted = Boolean(data.settings.includeExhausted);
       skipExhausted = data.settings.skipExhausted !== false;

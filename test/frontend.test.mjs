@@ -182,7 +182,9 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
     const stJson = await okState.json();
     assert.equal(stJson.connected, true);
     assert.ok(stJson.banks?.ready);
-    assert.ok(stJson.banks?.engines?.modeldial?.modelCount >= 89);
+    assert.ok(stJson.banks?.engines?.dubias?.modelCount >= 89);
+    assert.equal(stJson.banks?.engines?.modeldial, undefined);
+    assert.equal(stJson.banks?.engines?.modeltrace, undefined);
 
     const okPreview = await fetch(`${inst.url}/v1/page`, {
       method: 'POST',
@@ -194,19 +196,19 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
     assert.equal(prevJson.accountOptions.length, 1);
     assert.equal(prevJson.modelOptions.some(m => m.id === 'gpt-6.3-astra'), true);
 
-    // 9. Real-engine round-trip: manualChallenge -> manualScore -> exportReport (verifies zero array-join / [object Object])
+    // 9. Real-engine round-trip: manualChallenge -> manualScore -> exportReport (Dubias single engine)
     const chRes = await fetch(`${inst.url}/v1/page`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': injectedToken },
-      body: JSON.stringify({ op: 'manualChallenge', engineMode: 'ensemble', protocol: 'adaptive128' }),
+      body: JSON.stringify({ op: 'manualChallenge', engineMode: 'dubias', protocol: 'multilingual3' }),
     });
     assert.equal(chRes.status, 200);
     const chJson = await chRes.json();
-    assert.equal(chJson.prompts.length, 1);
+    assert.equal(chJson.prompts.length, 3);
 
     const lowPool = [7, 14, 19, 27, 37, 42, 52, 64, 73, 83, 88, 95, 119, 128, 137, 146];
     const highPool = [204, 213, 231, 247, 268, 279, 289, 294, 305, 312, 319, 333, 341, 349];
-    const reply128 = Array.from({ length: 128 }, (_, i) => (i % 2 === 0 ? lowPool[(i * 3) % lowPool.length] : highPool[(i * 5) % highPool.length])).join(', ');
+    const reply300 = seed => Array.from({ length: 300 }, (_, i) => (i % 2 === 0 ? lowPool[((i + seed) * 3) % lowPool.length] : highPool[((i + seed) * 5) % highPool.length])).join(', ');
     const scRes = await fetch(`${inst.url}/v1/page`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': injectedToken },
@@ -214,18 +216,23 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
         op: 'manualScore',
         label: 'Real Engine Smoke',
         expectedModel: 'codex/gpt-6.3-astra',
-        engineMode: 'ensemble',
-        protocol: 'adaptive128',
-        replies: [{ round: 1, expectedCount: 128, text: reply128 }],
+        engineMode: 'dubias',
+        protocol: 'multilingual3',
+        replies: [
+          { round: 1, expectedCount: 300, text: reply300(0) },
+          { round: 2, expectedCount: 300, text: reply300(5) },
+          { round: 3, expectedCount: 300, text: reply300(11) },
+        ],
         saveToHistory: true,
       }),
     });
     assert.equal(scRes.status, 200);
     const scJson = await scRes.json();
     assert.ok(scJson.runId);
-    assert.equal(scJson.row.evidence.modeldial.available, true);
     assert.equal(scJson.row.evidence.dubias.available, true);
-    assert.equal(scJson.row.evidence.modeltrace.available, true);
+    assert.equal(scJson.row.evidence.dubias.rerankUsed, true);
+    assert.equal(scJson.row.evidence.modeldial, undefined);
+    assert.equal(scJson.row.evidence.modeltrace, undefined);
     assert.equal(JSON.stringify(scJson.report).includes('[object Object]'), false);
     const repRes = await fetch(`${inst.url}/v1/page`, {
       method: 'POST',
@@ -236,7 +243,9 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
     const repJson = await repRes.json();
     assert.equal(repJson.formats.markdown.includes('[object Object]'), false);
     const parsedExport = JSON.parse(repJson.formats.json);
-    assert.equal(Array.isArray(parsedExport.rows[0].engines.modeldial.primary), false, 'Exported modeldial.primary should be unwrapped string');
+    assert.ok(parsedExport.rows[0].engines.dubias);
+    assert.equal(parsedExport.rows[0].engines.modeldial, undefined);
+    assert.equal(parsedExport.rows[0].engines.modeltrace, undefined);
   } finally {
     await inst.stop();
     await gw.close();
@@ -320,7 +329,7 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
     ...[...frontendCode.matchAll(/getElementById\(\s*['"]([a-zA-Z0-9_-]+)['"]\s*\)/g)].map(m => m[1]),
     ...[...frontendCode.matchAll(/querySelector\(\s*['"]#([a-zA-Z0-9_-]+)['"]\s*\)/g)].map(m => m[1]),
   ]);
-  assert.ok(queriedIds.size >= 100, `Expected >= 100 DOM ID references, found ${queriedIds.size}`);
+  assert.ok(queriedIds.size >= 85, `Expected >= 85 DOM ID references, found ${queriedIds.size}`);
   const missingIds = [...queriedIds].filter(id => !htmlIds.has(id));
   assert.deepEqual(missingIds, [], `web/*.js queries missing DOM IDs: ${missingIds.join(', ')}`);
 
@@ -427,12 +436,10 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
     assert.ok(htmlIds.has(requiredId), `Required UI element #${requiredId} missing from web/index.html`);
   }
 
-  // 6. #17 Regression checks: proper unwrapping of array/object fields in detail-modal.js and app.js
-  assert.match(detailModalJs, /formatPrimary|Array\.isArray\(md\.primary\)/, 'detail-modal.js must unwrap modeldial.primary array');
+  // 6. #17 Regression checks: proper unwrapping of tokenizer object in detail-modal.js
   assert.match(detailModalJs, /formatTokenizerClass|topClass\.labName/, 'detail-modal.js must format tokenizer.topClass object');
-  assert.match(detailModalJs, /unwrapCheck|typeof.*\.pass\s*===\s*['"]boolean['"]/, 'detail-modal.js must unwrap modeltrace.decisionChecks objects');
-  assert.match(appJs, /Array\.isArray\(.*primary\)/, 'app.js must unwrap modeldial.primary array');
-  assert.match(appJs, /Array\.isArray\(ens\.enginesRun\)/, 'app.js must handle ensemble.enginesRun as array');
+  assert.equal(indexHtml.includes('ModelDial 快速'), false, 'Multi-engine switcher must be removed from UI');
+  assert.equal(indexHtml.includes('ModelTrace'), false, 'ModelTrace must be removed from UI');
 
   // 7. #22 Round-2 & #27 Round-3 visual & UX polish regression checks
   const styleCss = readFileSync(join(webDir, 'style.css'), 'utf8');
@@ -450,7 +457,7 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
   assert.match(styleCss, /button\.primary:disabled\s*\{[\s\S]*?background:\s*var\(--soft\)/, 'button.primary:disabled must be muted');
   assert.match(styleCss, /\.account-name[\s\S]*?text-overflow:\s*ellipsis/, 'account-name must single-line truncate with ellipsis');
   assert.match(styleCss, /\.table-wrap\[data-empty="true"\]\s+thead\s*\{\s*display:\s*none;\s*\}/, 'Empty table must hide thead via CSS');
-  assert.ok(indexHtml.includes('选引擎'), 'Step 3 heading 选引擎 must exist');
+  assert.ok(indexHtml.includes('Dubias · 多语种 3 轮'), 'Step 3 Dubias engine badge must exist');
   assert.match(indexHtml, /id="selectFilteredModels"[^>]*>全选<\/button>/, '#selectFilteredModels must be labeled 全选');
   assert.match(indexHtml, /id="clearModelSelection"[^>]*>取消全选<\/button>/, '#clearModelSelection must be labeled 取消全选');
   assert.match(indexHtml, /id="copyMarkdownBtn"[^>]*>复制汇报<\/button>/, '#copyMarkdownBtn must be labeled 复制汇报');
@@ -459,7 +466,6 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
     assert.equal(indexHtml.includes(redundantSub), false, `Redundant KPI sub-label "${redundantSub}" should be removed`);
   }
   assert.equal(appJs.includes("eng-badge"), false, 'Model chips in app.js must not render inline .eng-badge clutter');
-  assert.ok(indexHtml.includes('ModelDial 快速'), 'Manual engine select must distinguish ModelDial 快速 from protocol option');
   assert.ok(indexHtml.includes('停用巡检'), 'Cron preset disable button must be labeled 停用巡检');
   assert.equal(indexHtml.includes('达限'), false, 'Settings copy should use unified 额度已用完 wording (not 达限)');
   assert.match(appJs, /adminKeyPath/, 'app.js must render state.adminKeyPath in #adminKeyPathHint');
@@ -482,7 +488,7 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
   const dataDir = makeTempDir('modeldial-fe-dom-');
   const lowPool = [7, 14, 19, 27, 37, 42, 52, 64, 73, 83, 88, 95, 119, 128, 137, 146];
   const highPool = [204, 213, 231, 247, 268, 279, 289, 294, 305, 312, 319, 333, 341, 349];
-  const sample128 = Array.from({ length: 128 }, (_, i) => (
+  const sample128 = Array.from({ length: 300 }, (_, i) => (
     i % 2 === 0 ? lowPool[(i * 3) % lowPool.length] : highPool[(i * 5) % highPool.length]
   )).join(', ');
 
@@ -728,8 +734,8 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
         mode: 'normal',
         provider: 'codex',
         models: ['gpt-6.3-astra'],
-        engineMode: 'modeldial_quick',
-        protocol: 'adaptive128',
+        engineMode: 'dubias',
+        protocol: 'multilingual3',
       }),
     });
     assert.equal(startRes.status, 200);
@@ -824,7 +830,7 @@ test('Magpie Native Alias Sync UI (MiniDOM): settings controls, baseLabel dedup,
   const dataDir = makeTempDir('modeldial-fe-alias-');
   const lowPool = [7, 14, 19, 27, 37, 42, 52, 64, 73, 83, 88, 95, 119, 128, 137, 146];
   const highPool = [204, 213, 231, 247, 268, 279, 289, 294, 305, 312, 319, 333, 341, 349];
-  const sample128 = Array.from({ length: 128 }, (_, i) => (
+  const sample128 = Array.from({ length: 300 }, (_, i) => (
     i % 2 === 0 ? lowPool[(i * 3) % lowPool.length] : highPool[(i * 5) % highPool.length]
   )).join(', ');
 
@@ -971,8 +977,8 @@ test('Magpie Native Alias Sync UI (MiniDOM): settings controls, baseLabel dedup,
         op: 'start',
         provider: 'codex',
         models: ['gpt-6.3-astra'],
-        engineMode: 'modeldial_quick',
-        protocol: 'adaptive128',
+        engineMode: 'dubias',
+        protocol: 'multilingual3',
       }),
     }).then(r => r.json());
 

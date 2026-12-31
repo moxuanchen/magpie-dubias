@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    ModelDial x Dubias x ModelTrace Magpie 插件 Windows 一键安装、校验与卸载脚本。
+    Dubias Magpie 插件 Windows 一键安装、校验与卸载脚本。
 
 .DESCRIPTION
     自动定位本机 Magpie CLI (magpie.com / magpie.exe)、内置 Bun 运行时与配置目录，
@@ -205,7 +205,7 @@ function Show-AdminKeyHelp([string]$CfgDir) {
 
 function Invoke-Verify([string]$Cli, [string]$BunPath, [string]$CfgDir, [int]$CheckPort) {
     Write-Host '============================================================'
-    Write-Host '  ModelDial x Dubias x ModelTrace Magpie 插件环境核验'
+    Write-Host '  Dubias Magpie 插件环境核验'
     Write-Host '============================================================'
 
     $allOk = $true

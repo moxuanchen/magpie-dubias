@@ -12,10 +12,10 @@ import {
 import { buildReport, redactSecrets } from './report.js';
 import { isValidDisplayStatus, outcomes } from './store.js';
 
-export const ENGINE_MODES = ['ensemble', 'modeldial_quick', 'modeldial_multilingual', 'dubias', 'modeltrace'];
-export const PROTOCOLS = ['adaptive128', 'multilingual3'];
+export const ENGINE_MODES = ['dubias'];
+export const PROTOCOLS = ['multilingual3'];
 export const VALID_SYNC_INTERVALS = [0, 6, 12, 24, 72];
-export const VALID_SYNC_SOURCES = ['modeldial', 'dubias', 'modeltrace'];
+export const VALID_SYNC_SOURCES = ['dubias'];
 
 const providerIdRe = /^[a-z0-9][a-z0-9_.-]{0,127}$/i;
 const opaqueIdRe = /^[a-z0-9_-]{43}$/i;
@@ -30,8 +30,8 @@ const BANK_SYNC_META_KEY = 'bankSyncMeta';
 const DEFAULT_SETTINGS = {
   concurrency: 4,
   staggerMs: 3_000,
-  engineMode: 'ensemble',
-  protocol: 'adaptive128',
+  engineMode: 'dubias',
+  protocol: 'multilingual3',
   tokenizerProbe: false,
   includeExhausted: false,
   skipExhausted: true,
@@ -46,8 +46,8 @@ const DEFAULT_INSPECTION = {
   provider: 'codex',
   models: [],
   accountIds: null,
-  engineMode: 'ensemble',
-  protocol: 'adaptive128',
+  engineMode: 'dubias',
+  protocol: 'multilingual3',
   tokenizerProbe: false,
   includeExhausted: false,
 };
@@ -81,12 +81,8 @@ function errorCode(error) {
   return error instanceof ProbeError ? error.code : 'internal_error';
 }
 
-function resolveEffectiveProtocol(engineMode, requestedProtocol) {
-  if (engineMode === 'modeldial_quick') return 'adaptive128';
-  if (engineMode === 'modeldial_multilingual') return 'multilingual3';
-  if (requestedProtocol && PROTOCOLS.includes(requestedProtocol)) return requestedProtocol;
-  if (engineMode === 'dubias' || engineMode === 'modeltrace') return 'multilingual3';
-  return 'adaptive128';
+function resolveEffectiveProtocol() {
+  return 'multilingual3';
 }
 
 function normalizeModelList(value) {
@@ -228,11 +224,10 @@ function countValidIntegers(text, engines) {
   return matches ? matches.length : 0;
 }
 
-function minimumNumbersForPrompt(promptItem, protocol) {
+function minimumNumbersForPrompt(promptItem) {
   if (Number.isFinite(promptItem?.minimumNumbers) && promptItem.minimumNumbers > 0) {
     return promptItem.minimumNumbers;
   }
-  if (protocol === 'adaptive128') return 80;
   return Math.max(80, Math.ceil(Number(promptItem?.expectedCount ?? 300) * 0.55));
 }
 
@@ -432,10 +427,13 @@ export function createScanner({
 
   function getSettings() {
     const saved = store.get(SETTINGS_KEY);
-    return {
+    const merged = {
       ...DEFAULT_SETTINGS,
       ...(saved && typeof saved === 'object' ? saved : {}),
     };
+    merged.engineMode = 'dubias';
+    merged.protocol = 'multilingual3';
+    return merged;
   }
 
   function saveSettings(patch) {
@@ -496,6 +494,8 @@ export function createScanner({
       ...DEFAULT_INSPECTION,
       ...(saved && typeof saved === 'object' ? saved : {}),
     };
+    merged.engineMode = 'dubias';
+    merged.protocol = 'multilingual3';
     return {
       ...merged,
       nextSlots: merged.cron ? nextSlots(now(), merged.cron, 3) : [],
@@ -540,10 +540,13 @@ export function createScanner({
 
   function getBankSyncConfig() {
     const saved = store.get(BANK_SYNC_CONFIG_KEY);
-    return {
+    const merged = {
       ...DEFAULT_BANK_SYNC_CONFIG,
       ...(saved && typeof saved === 'object' ? saved : {}),
     };
+    const filtered = Array.isArray(merged.sources) ? merged.sources.filter(s => VALID_SYNC_SOURCES.includes(s)) : [];
+    merged.sources = filtered.length ? [...new Set(filtered)] : [...VALID_SYNC_SOURCES];
+    return merged;
   }
 
   function saveBankSyncConfig(patch) {
@@ -595,7 +598,7 @@ export function createScanner({
           ready: false,
           rerankReady: false,
           combinedVersion: 'unavailable',
-          engines: { modeldial: null, dubias: null, modeltrace: null },
+          engines: { dubias: null },
           catalogSummary: { totalUniqueModels: 0, families: [] },
         };
     const meta = getBankSyncMeta();
@@ -785,7 +788,7 @@ export function createScanner({
     }
   }
 
-  function resolveModelInfo(ref, engineMode = 'ensemble') {
+  function resolveModelInfo(ref, engineMode = 'dubias') {
     if (typeof engines?.resolveExpectedModel !== 'function') {
       const short = String(ref).split('/').at(-1)?.toLowerCase() ?? '';
       return { raw: ref, normalized: short, expected: null, supported: false, engines: [], family: null };
@@ -833,7 +836,7 @@ export function createScanner({
       provider = 'codex',
       accountIds = null,
       models = [],
-      engineMode = 'ensemble',
+      engineMode = 'dubias',
       includeExhausted = false,
       skipExhausted = !includeExhausted,
       includeDisabled = true,
@@ -1035,7 +1038,7 @@ export function createScanner({
     });
     const skippedExhausted = selectedPairs.filter(p => p.skippedExhausted).length;
     const supportedPairs = selectedPairs.filter(p => p.supported).length;
-    const roundsPerPair = protocol === 'adaptive128' ? 1 : 3;
+    const roundsPerPair = 3;
     const tokenizerProbesPerPair = tokenizerProbe ? 4 : 0;
 
     const lastRun = store.latestCompletedMagpieRun();
@@ -1583,41 +1586,6 @@ export function createScanner({
         endpoint: target.source === 'external' ? target.baseUrl : undefined,
       });
 
-      // ModelDial adaptive128 automatic round 2 follow-up when recommended.
-      const followUp = scored?.followUpPrompt ?? plan.followUpPrompt;
-      if (validResults.length > 0 && scored?.needsFollowUp && protocol === 'adaptive128' && followUp && !signal?.aborted) {
-        const followRoundIdx = replies.length + 1;
-        plannedRounds = followRoundIdx;
-        const followRes = await executeRoundWithRetry(followUp, followRoundIdx, followRoundIdx, roundAbort.signal);
-        if (signal?.aborted) {
-          return { status: 'cancelled', reason: 'cancelled', summaryZh: '已停止' };
-        }
-        if (followRes.ok && followRes.valid) {
-          validResults.push(followRes);
-          activeResults.push(followRes);
-          replies.push(followRes.reply);
-          roundTelemetry.push(followRes.telemetry);
-          replies.sort((a, b) => a.round - b.round);
-          roundTelemetry.sort((a, b) => a.round - b.round);
-          updateLane({ round: replies.length, totalRounds: replies.length, phase: 'scoring' });
-          scored = engines.scoreReplies({
-            replies,
-            expectedModel: target.expected,
-            engineMode,
-            protocol,
-            endpoint: target.source === 'external' ? target.baseUrl : undefined,
-          });
-        } else if (followRes.ok && !followRes.valid) {
-          roundTelemetry.push(followRes.telemetry);
-          roundTelemetry.sort((a, b) => a.round - b.round);
-          failedRounds.push({ round: followRes.round, code: 'invalid_sample', httpStatus: followRes.meta.httpStatus });
-          failedRounds.sort((a, b) => a.round - b.round);
-        } else {
-          failedRounds.push({ round: followRes.round, code: followRes.code, httpStatus: followRes.httpStatus });
-          failedRounds.sort((a, b) => a.round - b.round);
-        }
-      }
-
       const metrics = aggregateMetrics(activeResults);
 
       let tokenizerResult = null;
@@ -1708,9 +1676,7 @@ export function createScanner({
           protocol,
           rounds: roundTelemetry,
           ...(partialRounds ? { partialRounds } : {}),
-          modeldial: scored?.modeldial ?? null,
           dubias: scored?.dubias ?? null,
-          modeltrace: scored?.modeltrace ?? null,
           tokenizer: tokenizerResult ?? scored?.tokenizer ?? null,
           ensemble: scored?.ensemble ?? null,
         },
@@ -1885,7 +1851,7 @@ export function createScanner({
                 provider: target.provider,
                 model: target.model,
                 round: patch.round ?? 1,
-                totalRounds: patch.totalRounds ?? (effProtocol === 'adaptive128' ? 1 : 3),
+                totalRounds: patch.totalRounds ?? 3,
                 phase: patch.phase ?? 'queued',
               });
             };
@@ -2256,7 +2222,7 @@ export function createScanner({
 
     const result = await externalClient.probeModels({ baseUrl, apiKey, protocol, headers });
     const annotated = result.models.map(item => {
-      const info = resolveModelInfo(item.id, 'ensemble');
+      const info = resolveModelInfo(item.id, 'dubias');
       return {
         id: item.id,
         ownedBy: item.ownedBy,
@@ -2372,7 +2338,7 @@ export function createScanner({
       followUpPrompt: generated.followUpPrompt ?? null,
       instructions:
         generated.instructions ||
-        '请将下方每条提示词分别在新对话中发送给目标模型（请勿开启代码执行/搜索等工具），再将完整回复依次粘贴到下方输入框中进行三引擎本地评分。',
+        '请将下方每条提示词分别在新对话中发送给目标模型（请勿开启代码执行/搜索等工具），再将完整回复依次粘贴到下方输入框中进行 Dubias 本地评分。',
     };
   }
 
@@ -2417,12 +2383,9 @@ export function createScanner({
     const status = normalizeStatus(scored?.status ?? scored?.ensemble?.verdict ?? 'review');
     const isBlindIdentified = !expectedModel && (scored?.reason === 'blind_identified' || status === 'match');
     const finalReason = isBlindIdentified ? (scored?.reason || 'blind_identified') : (scored?.reason ?? null);
-    const rawMdPrim = scored?.modeldial?.primary;
     const blindTop =
       scored?.ensemble?.topModel ??
-      (Array.isArray(rawMdPrim) ? rawMdPrim[0] : rawMdPrim) ??
       scored?.dubias?.prediction ??
-      scored?.modeltrace?.prediction ??
       null;
     let rawSummaryZh = scored?.summaryZh ?? scored?.ensemble?.summaryZh ?? '';
     if (isBlindIdentified) {
@@ -2443,9 +2406,7 @@ export function createScanner({
       engineMode,
       protocol,
       rounds: roundsInfo,
-      modeldial: scored?.modeldial ?? null,
       dubias: scored?.dubias ?? null,
-      modeltrace: scored?.modeltrace ?? null,
       tokenizer: scored?.tokenizer ?? null,
       ensemble: scored?.ensemble ?? null,
     };

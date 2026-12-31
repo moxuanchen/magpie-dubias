@@ -69,10 +69,10 @@ function collectAllFilesRecursive(dir) {
 function createFakeEngines({ verdictByModel = {}, forceFollowUpOnce = false } = {}) {
   const followUpUsed = new Set();
   const catalog = [
-    { id: 'gpt-6.3-astra', displayName: 'gpt-6.3-astra', family: 'gpt', familyName: 'GPT', engines: ['MD', 'DB', 'MT'], engineIds: { modeldial: 'gpt-6.3-astra', dubias: 'gpt-6.3-astra', modeltrace: 'gpt-6.3-astra' }, mergedGroup: null, aliases: [] },
-    { id: 'gpt-6.2-astra', displayName: 'gpt-6.2-astra', family: 'gpt', familyName: 'GPT', engines: ['MD', 'DB', 'MT'], engineIds: { modeldial: 'gpt-6.2-astra', dubias: 'gpt-6.2-astra', modeltrace: 'gpt-6.2-astra' }, mergedGroup: null, aliases: [] },
-    { id: 'gpt-6-luna', displayName: 'gpt-6-luna', family: 'gpt', familyName: 'GPT', engines: ['MD', 'DB', 'MT'], engineIds: { modeldial: 'gpt-6-luna', dubias: 'gpt-6-luna', modeltrace: 'gpt-6-luna' }, mergedGroup: null, aliases: [] },
-    { id: 'claude-opus-5-5', displayName: 'claude-opus-5-5', family: 'claude', familyName: 'Claude', engines: ['MD', 'DB', 'MT'], engineIds: { modeldial: 'claude-opus-5-5', dubias: 'claude-opus-5-5', modeltrace: 'claude-opus-5-5' }, mergedGroup: null, aliases: [] },
+    { id: 'gpt-6.3-astra', displayName: 'gpt-6.3-astra', family: 'gpt', familyName: 'GPT', engines: ['DB'], engineIds: { dubias: 'gpt-6.3-astra' }, mergedGroup: null, aliases: [] },
+    { id: 'gpt-6.2-astra', displayName: 'gpt-6.2-astra', family: 'gpt', familyName: 'GPT', engines: ['DB'], engineIds: { dubias: 'gpt-6.2-astra' }, mergedGroup: null, aliases: [] },
+    { id: 'gpt-6-luna', displayName: 'gpt-6-luna', family: 'gpt', familyName: 'GPT', engines: ['DB'], engineIds: { dubias: 'gpt-6-luna' }, mergedGroup: null, aliases: [] },
+    { id: 'claude-opus-5-5', displayName: 'claude-opus-5-5', family: 'claude', familyName: 'Claude', engines: ['DB'], engineIds: { dubias: 'claude-opus-5-5' }, mergedGroup: null, aliases: [] },
   ];
   const byId = new Map(catalog.map(c => [c.id, c]));
   const norm = raw => String(raw || '').trim().toLowerCase().replace(/^.*\//, '');
@@ -83,9 +83,7 @@ function createFakeEngines({ verdictByModel = {}, forceFollowUpOnce = false } = 
       rerankReady: true,
       combinedVersion: 'testbank1234',
       engines: {
-        modeldial: { name: 'modeldial', source: 'bundled', version: 'v2', modelCount: 89, builtAt: '2026-12-22' },
-        dubias: { name: 'dubias', source: 'bundled', version: 'v2', modelCount: 89, rerankReady: true, builtAt: '2026-12-22' },
-        modeltrace: { name: 'modeltrace', source: 'bundled', version: 'v6', modelCount: 23, builtAt: '2026-12-23' },
+        dubias: { name: 'dubias', source: 'bundled', version: 'shared-detector-v2', modelCount: 89, rerankReady: true, builtAt: '2026-12-22' },
       },
       catalogSummary: { totalUniqueModels: catalog.length, families: ['gpt', 'claude'] },
     }),
@@ -100,46 +98,38 @@ function createFakeEngines({ verdictByModel = {}, forceFollowUpOnce = false } = 
         expected: entry ? entry.id : null,
         supported: Boolean(entry),
         engines: entry ? entry.engines : [],
-        engineIds: entry ? entry.engineIds : { modeldial: null, dubias: null, modeltrace: null },
+        engineIds: entry ? entry.engineIds : { dubias: null },
         mergedGroup: null,
         family: entry?.family ?? null,
         isLunaFamily: id.includes('luna'),
       };
     },
     isModelSupported: raw => byId.has(norm(raw)),
-    generateChallenges: async ({ engineMode = 'ensemble', protocol = 'adaptive128' } = {}) => {
-      const rounds = protocol === 'adaptive128' ? 1 : 3;
-      const expectedCount = protocol === 'adaptive128' ? 128 : 300;
+    generateChallenges: async () => {
+      const rounds = 3;
+      const expectedCount = 300;
       return {
-        challengeSetId: `test-${protocol}`,
-        engineMode,
-        protocol,
+        challengeSetId: 'test-multilingual3',
+        engineMode: 'dubias',
+        protocol: 'multilingual3',
         prompts: Array.from({ length: rounds }, (_, i) => ({
           round: i + 1,
           id: `r${i + 1}`,
-          language: 'en',
+          language: 'multi',
           expectedCount,
           range: [1, 355],
-          minimumNumbers: 80,
+          minimumNumbers: 165,
           prompt: `Output ${expectedCount} integers between 1 and 355 (round ${i + 1}).`,
         })),
-        followUpPrompt: protocol === 'adaptive128'
-          ? { round: 2, id: 'r2', language: 'en', expectedCount: 128, range: [1, 355], minimumNumbers: 80, prompt: 'Follow-up round 2: output 128 integers 1..355.' }
-          : null,
+        followUpPrompt: null,
         instructions: 'Send directly without tools.',
       };
     },
-    scoreReplies: ({ replies, expectedModel, engineMode = 'ensemble', protocol = 'adaptive128', tokenizerResult = null }) => {
+    scoreReplies: ({ replies, expectedModel, tokenizerResult = null }) => {
       const exp = norm(expectedModel);
       const firstText = replies?.[0]?.text || '';
-      const followKey = `${exp}:${firstText.slice(0, 24)}`;
-      const needsFollowUp = Boolean(
-        forceFollowUpOnce &&
-        protocol === 'adaptive128' &&
-        replies.length === 1 &&
-        !followUpUsed.has(followKey),
-      );
-      if (needsFollowUp) followUpUsed.add(followKey);
+      void followUpUsed;
+      const needsFollowUp = false;
 
       let verdict = verdictByModel[exp] ?? 'match';
       let topModel = exp || 'gpt-6.3-astra';
@@ -167,33 +157,23 @@ function createFakeEngines({ verdictByModel = {}, forceFollowUpOnce = false } = 
       };
 
       return {
-        engineMode,
-        protocol,
+        engineMode: 'dubias',
+        protocol: 'multilingual3',
         expected: byId.has(exp) ? exp : null,
         status: verdict,
         reason: verdict === 'luna' ? 'luna_downgrade_detected' : verdict === 'match' ? 'engines_match' : verdict,
         summaryZh: summaryMap[verdict] || verdict,
         needsFollowUp,
-        followUpReasons: needsFollowUp ? ['low_margin'] : [],
-        followUpPrompt: needsFollowUp
-          ? { round: 2, id: 'r2', language: 'en', expectedCount: 128, range: [1, 355], minimumNumbers: 80, prompt: 'Follow-up round 2: output 128 integers 1..355.' }
-          : null,
-        agreementRate: 1,
+        followUpReasons: [],
+        followUpPrompt: null,
+        agreementRate: null,
         rounds: (replies || []).map((r, i) => ({
           round: r.round ?? i + 1,
-          expectedCount: r.expectedCount ?? 128,
-          parsedCount: 128,
-          minimumNumbers: 80,
+          expectedCount: r.expectedCount ?? 300,
+          parsedCount: 300,
+          minimumNumbers: 165,
           accepted: true,
         })),
-        modeldial: {
-          available: true,
-          decision: 'candidates',
-          primary: [topModel, 'gpt-6.2-astra'],
-          primaryLabels: [topModel, 'gpt-6.2-astra'],
-          top3: [{ rank: 1, model: topModel, label: topModel, score: 2.1 }],
-          margin: 0.9,
-        },
         dubias: {
           available: true,
           decision: 'scored',
@@ -202,28 +182,13 @@ function createFakeEngines({ verdictByModel = {}, forceFollowUpOnce = false } = 
           probability: 0.92,
           top5: [{ rank: 1, model: topModel, displayName: topModel, score: 2.0, probability: 0.92 }],
         },
-        modeltrace: {
-          available: true,
-          decision: 'accept',
-          prediction: topModel,
-          acceptedModel: topModel,
-          probability: 0.89,
-          unknownProbability: 0.04,
-          thresholds: { tau_abs: 0.46, dom_rival: 1.65, dom_u: 1.4 },
-          decisionChecks: {
-            absoluteProbability: { actual: 0.89, threshold: 0.46, pass: true },
-            rivalRatio: { actual: 8.5, threshold: 1.65, pass: true },
-            unknownRatio: { actual: 22.2, threshold: 1.4, pass: true },
-          },
-          top5: [{ rank: 1, model: topModel, probability: 0.89 }],
-        },
         tokenizer: tokenizerResult,
         ensemble: {
           verdict,
           confidence: 'high',
           topModel,
-          enginesRun: ['MD', 'DB', 'MT'],
-          agreementRate: 1,
+          enginesRun: ['DB'],
+          agreementRate: null,
           lunaSuspected: verdict === 'luna',
           summaryZh: summaryMap[verdict] || verdict,
         },
@@ -261,7 +226,7 @@ function createFakeEngines({ verdictByModel = {}, forceFollowUpOnce = false } = 
       syncedAt: new Date().toISOString(),
       updated: true,
       reloaded: Boolean(autoReload),
-      results: { modeltrace: { status: 'updated', error: null } },
+      results: { dubias: { status: 'updated', error: null } },
     }),
     resetBanks: async () => ({ reset: true }),
   };
@@ -471,8 +436,8 @@ test('Magpie Gateway E2E: multi-provider preview, auto-skip exhausted & 429, rea
       provider: 'codex',
       accountIds: [aliceAcc.id, bobAcc.id, exhaustedAcc.id],
       models: ['codex/gpt-6.3-astra'],
-      engineMode: 'ensemble',
-      protocol: 'adaptive128',
+      engineMode: 'dubias',
+      protocol: 'multilingual3',
       tokenizerProbe: true,
     });
     assert.equal(start1.status, 200);
@@ -489,7 +454,7 @@ test('Magpie Gateway E2E: multi-provider preview, auto-skip exhausted & 429, rea
 
     assert.equal(aliceRow1.status, 'match');
     assert.equal(aliceRow1.routeVerified, true);
-    assert.equal(aliceRow1.evidence.rounds.length, 2, 'Adaptive follow-up round 2 should have executed');
+    assert.equal(aliceRow1.evidence.rounds.length, 3, 'Dubias should execute 3 multilingual rounds');
     assert.ok(aliceRow1.evidence.tokenizer?.available, 'Tokenizer probe result should be attached');
     // Verify manual note preserved while autoNote populated!
     assert.equal(aliceRow1.manualNote, '主力高额号-切勿停用');
@@ -522,8 +487,8 @@ test('Magpie Gateway E2E: multi-provider preview, auto-skip exhausted & 429, rea
       provider: 'claude',
       accountIds: [claudeKeyAcc.id],
       models: ['claude/claude-opus-5-5'],
-      engineMode: 'ensemble',
-      protocol: 'adaptive128',
+      engineMode: 'dubias',
+      protocol: 'multilingual3',
     });
     assert.equal(start429.status, 200);
     const det429 = await waitForRunComplete(op, start429.json.runId);
@@ -537,8 +502,8 @@ test('Magpie Gateway E2E: multi-provider preview, auto-skip exhausted & 429, rea
       provider: 'codex',
       accountIds: [aliceAcc.id],
       models: ['codex/gpt-6.3-astra'],
-      engineMode: 'modeldial_quick',
-      protocol: 'adaptive128',
+      engineMode: 'dubias',
+      protocol: 'multilingual3',
     });
     const detHijack = await waitForRunComplete(op, startHijack.json.runId);
     assert.equal(detHijack.rows[0].routeVerified, false);
@@ -563,8 +528,8 @@ test('Magpie Gateway E2E: multi-provider preview, auto-skip exhausted & 429, rea
       provider: 'codex',
       accountIds: [aliceAcc.id, bobAcc.id],
       models: ['codex/gpt-6.3-astra'],
-      engineMode: 'ensemble',
-      protocol: 'adaptive128',
+      engineMode: 'dubias',
+      protocol: 'multilingual3',
     });
     const run2Id = start2.json.runId;
     const det2 = await waitForRunComplete(op, run2Id);
@@ -788,8 +753,8 @@ test('External API / Relay E2E: OpenAI Chat, OpenAI Responses, Anthropic Message
     //    - relayAnthropic (anthropic_messages, using temp key + x-api-key!)
     const extStart = await op({
       op: 'startExternal',
-      engineMode: 'ensemble',
-      protocol: 'adaptive128',
+      engineMode: 'dubias',
+      protocol: 'multilingual3',
       tokenizerProbe: true,
       targets: [
         {
@@ -920,59 +885,56 @@ test('Manual Copy-Paste Blind Test (no key), Cancel Mid-Run, and Bank Auto-Sync 
   try {
     const op = makePageClient(inst);
 
-    // 1. Manual challenge generation (adaptive128 & multilingual3)
-    const ch1 = await op({ op: 'manualChallenge', engineMode: 'ensemble', protocol: 'adaptive128' });
-    assert.equal(ch1.status, 200);
-    assert.equal(ch1.json.prompts.length, 1);
-    assert.ok(ch1.json.prompts[0].prompt.length > 10);
-
-    const ch3 = await op({ op: 'manualChallenge', engineMode: 'ensemble', protocol: 'multilingual3' });
+    // 1. Manual challenge generation (Dubias 3-round multilingual)
+    const ch3 = await op({ op: 'manualChallenge', engineMode: 'dubias', protocol: 'multilingual3' });
     assert.equal(ch3.status, 200);
     assert.equal(ch3.json.prompts.length, 3);
+    assert.ok(ch3.json.prompts[0].prompt.length > 10);
 
-    // 2. Manual blind scoring (with expectedModel -> match + follow-up + saveToHistory)
+    // 2. Manual blind scoring (with expectedModel -> match + saveToHistory)
     const scored = await op({
       op: 'manualScore',
       label: 'Web ChatGPT 盲测',
       expectedModel: 'gpt-6.3-astra',
-      engineMode: 'ensemble',
-      protocol: 'adaptive128',
-      replies: [{ round: 1, expectedCount: 128, text: makeLlmLikeReply(128, 21) }],
+      engineMode: 'dubias',
+      protocol: 'multilingual3',
+      replies: [
+        { round: 1, expectedCount: 300, text: makeLlmLikeReply(300, 21) },
+        { round: 2, expectedCount: 300, text: makeLlmLikeReply(300, 22) },
+        { round: 3, expectedCount: 300, text: makeLlmLikeReply(300, 23) },
+      ],
       saveToHistory: true,
     });
     assert.equal(scored.status, 200);
     assert.ok(scored.json.runId);
     assert.equal(scored.json.row.source, 'manual');
     assert.equal(scored.json.row.status, 'match');
-    assert.equal(scored.json.needsFollowUp, true);
-    assert.ok(scored.json.followUpPrompt);
+    assert.equal(scored.json.needsFollowUp, false);
     assert.ok(scored.json.report.content.includes('Web ChatGPT 盲测'));
 
-    // 2b. #22 Open-set blind test (empty expectedModel, blind_identified) -> must report "已识别" (NOT "一致") across all 4 formats!
-    fakeEngines.scoreReplies = ({ replies, engineMode = 'ensemble', protocol = 'adaptive128' }) => ({
-      engineMode,
-      protocol,
+    // 2b. Open-set blind test (empty expectedModel, blind_identified) -> must report "已识别" across all 4 formats
+    fakeEngines.scoreReplies = ({ replies }) => ({
+      engineMode: 'dubias',
+      protocol: 'multilingual3',
       expected: null,
       status: 'match',
       reason: 'blind_identified',
-      summaryZh: '识别为 gpt-6.3-astra（100% 引擎一致）',
+      summaryZh: '识别为 gpt-6.3-astra',
       needsFollowUp: false,
       followUpReasons: [],
       followUpPrompt: null,
-      agreementRate: 1,
-      rounds: (replies || []).map((r, i) => ({ round: r.round ?? i + 1, expectedCount: 128, parsedCount: 128, minimumNumbers: 80, accepted: true })),
-      modeldial: { available: true, decision: 'candidates', primary: ['gpt-6.3-astra'], top3: [{ rank: 1, model: 'gpt-6.3-astra', score: 2.1 }] },
+      agreementRate: null,
+      rounds: (replies || []).map((r, i) => ({ round: r.round ?? i + 1, expectedCount: 300, parsedCount: 300, minimumNumbers: 165, accepted: true })),
       dubias: { available: true, decision: 'scored', prediction: 'gpt-6.3-astra', probability: 0.92, top5: [{ rank: 1, model: 'gpt-6.3-astra', probability: 0.92 }] },
-      modeltrace: { available: true, decision: 'accept', prediction: 'gpt-6.3-astra', acceptedModel: 'gpt-6.3-astra', probability: 0.89, top5: [{ rank: 1, model: 'gpt-6.3-astra', probability: 0.89 }] },
       tokenizer: null,
-      ensemble: { verdict: 'match', reason: 'blind_identified', confidence: 'high', topModel: 'gpt-6.3-astra', enginesRun: ['MD', 'DB', 'MT'], enginesAgreed: true, agreementRate: 1, summaryZh: '识别为 gpt-6.3-astra' },
+      ensemble: { verdict: 'match', reason: 'blind_identified', confidence: 'high', topModel: 'gpt-6.3-astra', enginesRun: ['DB'], enginesAgreed: true, agreementRate: null, summaryZh: '识别为 gpt-6.3-astra' },
     });
     const blindScored = await op({
       op: 'manualScore',
       label: '开集盲测样本',
-      engineMode: 'ensemble',
-      protocol: 'adaptive128',
-      replies: [{ round: 1, expectedCount: 128, text: makeLlmLikeReply(128, 33) }],
+      engineMode: 'dubias',
+      protocol: 'multilingual3',
+      replies: [{ round: 1, expectedCount: 300, text: makeLlmLikeReply(300, 33) }],
       saveToHistory: true,
     });
     assert.equal(blindScored.status, 200);
@@ -986,21 +948,21 @@ test('Manual Copy-Paste Blind Test (no key), Cancel Mid-Run, and Bank Auto-Sync 
     assert.equal(blindJson.rows[0].statusLabel, '已识别');
 
     // 3. Bank sync config + status + deferred reload while scan is running + cancel mid-run
-    const cfg = await op({ op: 'bankSyncConfig', enabled: true, intervalHours: 24, sources: ['modeldial', 'modeltrace'] });
+    const cfg = await op({ op: 'bankSyncConfig', enabled: true, intervalHours: 24, sources: ['dubias'] });
     assert.equal(cfg.status, 200);
     assert.equal(cfg.json.intervalHours, 24);
-    assert.deepEqual(cfg.json.sources, ['modeldial', 'modeltrace']);
+    assert.deepEqual(cfg.json.sources, ['dubias']);
 
     // Start slow scan, trigger syncBanks while active -> reload must be deferred!
     const slowStart = await op({
       op: 'start',
       provider: 'codex',
       models: ['codex/gpt-6.3-astra'],
-      engineMode: 'modeldial_quick',
+      engineMode: 'dubias',
     });
     assert.equal(slowStart.status, 200);
 
-    const syncDuringRun = await op({ op: 'syncBanks', sources: ['modeltrace'], force: true });
+    const syncDuringRun = await op({ op: 'syncBanks', sources: ['dubias'], force: true });
     assert.equal(syncDuringRun.status, 200);
     assert.equal(syncDuringRun.json.deferredReload, true, 'Bank reload must defer while batch scan is active');
 

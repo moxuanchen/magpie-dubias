@@ -216,16 +216,6 @@ function sanitizeRowForExport(row, maskAccounts) {
     summaryZh: effectiveSummaryZh(row, topCandidate),
     topCandidate,
     engines: {
-      modeldial: ev.modeldial
-        ? {
-            decision: ev.modeldial.decision ?? ev.modeldial.verdict ?? null,
-            primary: unwrapPrimary(ev.modeldial.primary) ?? ev.modeldial.predictedModel ?? null,
-            primaryList: Array.isArray(ev.modeldial.primary) ? ev.modeldial.primary.slice(0, 5) : [],
-            top3: Array.isArray(ev.modeldial.top3) ? ev.modeldial.top3.slice(0, 3) : [],
-            alignment: ev.modeldial.alignment ?? null,
-            mergedGroup: ev.modeldial.mergedGroup ?? null,
-          }
-        : null,
       dubias: ev.dubias
         ? {
             decision: ev.dubias.decision ?? null,
@@ -233,15 +223,6 @@ function sanitizeRowForExport(row, maskAccounts) {
             probability: ev.dubias.probability ?? ev.dubias.top5?.[0]?.probability ?? null,
             rerankUsed: Boolean(ev.dubias.rerankUsed),
             top3: Array.isArray(ev.dubias.top5) ? ev.dubias.top5.slice(0, 3) : [],
-          }
-        : null,
-      modeltrace: ev.modeltrace
-        ? {
-            decision: ev.modeltrace.decision ?? null,
-            acceptedModel: ev.modeltrace.acceptedModel ?? ev.modeltrace.accepted ?? null,
-            prediction: ev.modeltrace.prediction ?? ev.modeltrace.candidate ?? null,
-            probability: ev.modeltrace.probability ?? ev.modeltrace.score ?? null,
-            rejectReason: ev.modeltrace.rejectReason ?? ev.modeltrace.reason ?? null,
           }
         : null,
       tokenizer: ev.tokenizer
@@ -257,7 +238,6 @@ function sanitizeRowForExport(row, maskAccounts) {
         ? {
             verdict: ev.ensemble.verdict ?? row.status,
             confidence: ev.ensemble.confidence ?? null,
-            agreementRate: ev.ensemble.agreementRate ?? ev.ensemble.agreementScore ?? null,
             topModel: ev.ensemble.topModel ?? ev.ensemble.topCandidate ?? null,
             lunaSuspected: Boolean(ev.ensemble.lunaSuspected),
             summaryZh: ev.ensemble.summaryZh ? redactSecrets(ev.ensemble.summaryZh) : null,
@@ -285,11 +265,7 @@ const SOURCE_LABELS = {
 };
 
 const ENGINE_MODE_LABELS = {
-  ensemble: '三引擎融合 (ModelDial + Dubias + ModelTrace)',
-  modeldial_quick: 'ModelDial 128 快速',
-  modeldial_multilingual: 'ModelDial 多语种 3 轮',
   dubias: 'Dubias 共享指纹引擎',
-  modeltrace: 'ModelTrace 开集指纹引擎',
 };
 
 const DIFF_LABELS = {
@@ -304,7 +280,7 @@ function renderMarkdown(run, exportRows, diff, generatedAt) {
   const c = run.counts ?? {};
   const m = run.metrics ?? {};
   const lines = [];
-  lines.push('# ModelDial × Dubias × ModelTrace 模型指纹检测汇报');
+  lines.push('# Dubias 模型指纹检测汇报');
   lines.push('');
   lines.push(`- **批次 ID**: \`${run.id}\``);
   lines.push(`- **检测来源**: ${SOURCE_LABELS[run.source] ?? run.source}`);
@@ -317,10 +293,10 @@ function renderMarkdown(run, exportRows, diff, generatedAt) {
   const matchColTitle = blindIdentifiedCount > 0 && blindIdentifiedCount === (c.match ?? 0) ? '已识别' : '一致';
   lines.push('## 核心汇总指标');
   lines.push('');
-  lines.push(`| 总计 | ${matchColTitle} | 相近 | Luna 降智 | 型号不符 | 待复核 | 已跳过 | 失败 | 未收录 | 平均耗时 | 累计 Token | 引擎一致率 |`);
-  lines.push('| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push(`| 总计 | ${matchColTitle} | 相近 | Luna 降智 | 型号不符 | 待复核 | 已跳过 | 失败 | 未收录 | 平均耗时 | 累计 Token |`);
+  lines.push('| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   lines.push(
-    `| ${run.total} | ${c.match ?? 0} | ${c.close ?? 0} | ${c.luna ?? 0} | ${c.mismatch ?? 0} | ${c.review ?? 0} | ${c.skipped ?? 0} | ${c.failed ?? 0} | ${c.unsupported ?? 0} | ${m.avgLatencyMs ? `${m.avgLatencyMs}ms` : '-'} | ${m.totalTokens || 0} | ${m.engineAgreementRate !== null && m.engineAgreementRate !== undefined ? `${Math.round(m.engineAgreementRate * 100)}%` : '-'} |`,
+    `| ${run.total} | ${c.match ?? 0} | ${c.close ?? 0} | ${c.luna ?? 0} | ${c.mismatch ?? 0} | ${c.review ?? 0} | ${c.skipped ?? 0} | ${c.failed ?? 0} | ${c.unsupported ?? 0} | ${m.avgLatencyMs ? `${m.avgLatencyMs}ms` : '-'} | ${m.totalTokens || 0} |`,
   );
   lines.push('');
 
@@ -355,23 +331,25 @@ function renderMarkdown(run, exportRows, diff, generatedAt) {
   lines.push('## 逐项检测明细');
   lines.push('');
   if (run.source === 'external') {
-    lines.push('| 目标/中转站 | 预期模型 | 响应模型 | 结论 | ModelDial | Dubias | ModelTrace | 耗时 / 速度 | 说明 |');
-    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+    lines.push('| 目标/中转站 | 预期模型 | 响应模型 | 结论 | Dubias | 分词探针 | 耗时 / 速度 | 说明 |');
+    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
     for (const r of exportRows) {
       const perf = `${r.latencyMs ? `${r.latencyMs}ms` : '-'}${r.tokensPerSec ? ` / ${r.tokensPerSec} tok/s` : ''}`;
       const respM = r.responseModel ? `${r.responseModel}${r.modelNameMismatch ? ' ⚠' : ''}` : '-';
+      const tokText = r.engines.tokenizer?.summaryZh || r.engines.tokenizer?.claimStatus || '-';
       lines.push(
-        `| ${escapeMd(r.label)} | \`${escapeMd(r.model)}\` | ${escapeMd(respM)} | ${escapeMd(r.statusLabel)} | ${escapeMd(summarizeEngineCell(r.engines.modeldial))} | ${escapeMd(summarizeEngineCell(r.engines.dubias))} | ${escapeMd(summarizeEngineCell(r.engines.modeltrace))} | ${escapeMd(perf)} | ${escapeMd(r.summaryZh || r.reason || '-')} |`,
+        `| ${escapeMd(r.label)} | \`${escapeMd(r.model)}\` | ${escapeMd(respM)} | ${escapeMd(r.statusLabel)} | ${escapeMd(summarizeEngineCell(r.engines.dubias))} | ${escapeMd(tokText)} | ${escapeMd(perf)} | ${escapeMd(r.summaryZh || r.reason || '-')} |`,
       );
     }
   } else {
-    lines.push('| 账号/标识 | 供应商 | 预期模型 | 结论 | ModelDial | Dubias | ModelTrace | 路由/耗时 | 说明 |');
-    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+    lines.push('| 账号/标识 | 供应商 | 预期模型 | 结论 | Dubias | 分词探针 | 路由/耗时 | 说明 |');
+    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
     for (const r of exportRows) {
       const routeStr = r.routeVerified === true ? '✓' : r.routeVerified === false ? '✗' : '-';
       const perf = `${routeStr} ${r.latencyMs ? `${r.latencyMs}ms` : ''}`.trim();
+      const tokText = r.engines.tokenizer?.summaryZh || r.engines.tokenizer?.claimStatus || '-';
       lines.push(
-        `| ${escapeMd(r.label)} | ${escapeMd(r.provider)} | \`${escapeMd(r.model)}\` | ${escapeMd(r.statusLabel)} | ${escapeMd(summarizeEngineCell(r.engines.modeldial))} | ${escapeMd(summarizeEngineCell(r.engines.dubias))} | ${escapeMd(summarizeEngineCell(r.engines.modeltrace))} | ${escapeMd(perf)} | ${escapeMd(r.summaryZh || r.reason || '-')} |`,
+        `| ${escapeMd(r.label)} | ${escapeMd(r.provider)} | \`${escapeMd(r.model)}\` | ${escapeMd(r.statusLabel)} | ${escapeMd(summarizeEngineCell(r.engines.dubias))} | ${escapeMd(tokText)} | ${escapeMd(perf)} | ${escapeMd(r.summaryZh || r.reason || '-')} |`,
       );
     }
   }
@@ -388,7 +366,7 @@ function renderPlainText(run, exportRows, diff, generatedAt) {
     `[模型指纹检测汇报] ${SOURCE_LABELS[run.source] ?? run.source}`,
     `时间: ${formatBeijingTime(run.startedAt)} | 模式: ${run.engineMode} (${run.protocol}) | 生成: ${generatedAt}`,
     `汇总: 共 ${run.total} 项 | ${matchColTitle} ${c.match ?? 0} | 相近 ${c.close ?? 0} | Luna 降智 ${c.luna ?? 0} | 不符 ${c.mismatch ?? 0} | 待复核 ${c.review ?? 0} | 已跳过 ${c.skipped ?? 0} | 失败 ${c.failed ?? 0} | 未收录 ${c.unsupported ?? 0}`,
-    `性能: 平均耗时 ${m.avgLatencyMs ? `${m.avgLatencyMs}ms` : '-'} | 累计 Token ${m.totalTokens || 0}${m.engineAgreementRate != null ? ` | 三引擎一致率 ${Math.round(m.engineAgreementRate * 100)}%` : ''}`,
+    `性能: 平均耗时 ${m.avgLatencyMs ? `${m.avgLatencyMs}ms` : '-'} | 累计 Token ${m.totalTokens || 0}`,
   ];
   if (diff?.comparison === 'compared') {
     lines.push(
@@ -423,9 +401,9 @@ function renderCsv(exportRows) {
     'status',
     'status_label',
     'top_candidate',
-    'modeldial_verdict',
     'dubias_top1',
-    'modeltrace_prediction',
+    'dubias_probability',
+    'tokenizer_claim',
     'route_verified',
     'latency_ms',
     'ttft_ms',
@@ -456,9 +434,9 @@ function renderCsv(exportRows) {
         r.status,
         r.statusLabel,
         r.topCandidate ?? '',
-        r.engines.modeldial?.decision ?? r.engines.modeldial?.primary ?? '',
         r.engines.dubias?.prediction ?? '',
-        r.engines.modeltrace?.prediction ?? '',
+        r.engines.dubias?.probability ?? '',
+        r.engines.tokenizer?.claimStatus ?? '',
         r.routeVerified === null ? '' : String(r.routeVerified),
         r.latencyMs ?? '',
         r.ttftMs ?? '',
@@ -523,7 +501,7 @@ export function buildReport({ run, rows, baselineRun = null, baselineRows = [], 
     summary,
     diff,
     format,
-    filename: `modeldial-report-${stamp}.${chosenMeta.ext}`,
+    filename: `dubias-report-${stamp}.${chosenMeta.ext}`,
     mimeType: chosenMeta.mimeType,
     content: chosenMeta.content,
     ...(format === 'all' ? { formats: { markdown, text, json, csv } } : {}),

@@ -1,19 +1,18 @@
 <#
 .SYNOPSIS
-  Sync bundled fingerprint banks from ModelDial, Ikaleio/dubias (main), and xqy2006/ModelTrace (main).
+  Sync bundled Dubias fingerprint bank from Ikaleio/dubias (main).
 .DESCRIPTION
   Automatically detects Windows system proxy (or explicit -ProxyUrl), delegates to scripts/sync-upstream.mjs
   via Node.js or Magpie's bundled Bun runtime, verifies SHA-256 and binary/JSON schemas, and updates vendor/data/.
 .EXAMPLE
   .\scripts\sync-upstream.ps1
   .\scripts\sync-upstream.ps1 -CheckOnly
-  .\scripts\sync-upstream.ps1 -ProxyUrl http://127.0.0.1:<port> -Sources modeldial,modeltrace
+  .\scripts\sync-upstream.ps1 -ProxyUrl http://127.0.0.1:<port>
 #>
 [CmdletBinding()]
 param(
   [switch]$CheckOnly,
-  [string]$ProxyUrl = '',
-  [string]$Sources = 'modeldial,dubias,modeltrace'
+  [string]$ProxyUrl = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,7 +38,7 @@ if (-not $ProxyUrl -and -not $env:HTTPS_PROXY -and -not $env:HTTP_PROXY) {
   } catch {}
 }
 
-$argsList = @($mjsPath, '--sources', $Sources)
+$argsList = @($mjsPath)
 if ($CheckOnly) { $argsList += '--dry-run' }
 if ($ProxyUrl) { $argsList += @('--proxy', $ProxyUrl) }
 

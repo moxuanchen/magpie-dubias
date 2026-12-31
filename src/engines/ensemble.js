@@ -1,4 +1,4 @@
-import { normalizeModelId } from '../../vendor/code/modeldial-alignment.mjs';
+import { normalizeModelId } from './dubias.js';
 import { inferFamilyFromModelId } from './updater.js';
 
 export const VERDICTS = Object.freeze([
@@ -51,107 +51,37 @@ function formatPct(value) {
   return typeof value === 'number' && Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : '—';
 }
 
-function engineLabel(code) {
-  if (code === 'MD') return 'ModelDial';
-  if (code === 'DB') return 'Dubias';
-  if (code === 'MT') return 'ModelTrace';
-  return code;
-}
-
 /**
- * Synthesizes a cross-engine verdict from any combination of ModelDial, Dubias, ModelTrace, and optional Tokenizer Probe.
+ * Synthesizes a verdict solely from Dubias (shared-detector-v2 + optional WASM rerank)
+ * and optional Bayesian Tokenizer Probe observations.
  */
 export function synthesizeEnsemble({
-  engineMode = 'ensemble',
-  protocol = 'adaptive128',
   expectedResolution,
-  modeldial = null,
   dubias = null,
-  modeltrace = null,
   tokenizer = null,
   mergedGroups = [],
 } = {}) {
   const detailsZh = [];
-  const enginesRun = [];
-  if (modeldial?.available) enginesRun.push('MD');
-  if (dubias?.available) enginesRun.push('DB');
-  if (modeltrace?.available) enginesRun.push('MT');
+  const enginesRun = dubias?.available ? ['DB'] : [];
 
   const expected = expectedResolution?.expected || null;
   const rawExpected = expectedResolution?.raw || '';
   const hasExpected = Boolean(String(rawExpected || '').trim());
   const expectedIsLuna = Boolean(expectedResolution?.isLunaFamily || isLunaModelId(expected || rawExpected));
 
-  // Extract normalized top-1 predictions and expected ranks from each ran engine
-  const mdValid = Boolean(modeldial?.available && modeldial.decision === 'candidates' && modeldial.primary?.length);
   const dbValid = Boolean(dubias?.available && ['scored', 'partial'].includes(dubias.decision) && dubias.top5?.length);
-  const mtValid = Boolean(modeltrace?.available && ['accept', 'reject'].includes(modeltrace.decision) && modeltrace.top5?.length);
-
-  const mdNotModel = modeldial?.decision === 'not_model';
   const dbNotModel = dubias?.decision === 'not_model';
-
-  const mdTop = mdValid ? modeldial.primary[0] : null;
   const dbTop = dbValid ? dubias.prediction : null;
-  const mtTop = mtValid ? (modeltrace.acceptedModel || modeltrace.prediction) : null;
 
-  const mdRank = mdValid && expected
-    ? (() => {
-        const idx = modeldial.primary.findIndex((m) => sameIdentity(m, expected, mergedGroups));
-        return idx >= 0 ? idx + 1 : null;
-      })()
-    : null;
   const dbRank = dbValid && expected
     ? (dubias.expectedRank ?? (() => {
         const idx = dubias.top5.findIndex((r) => sameIdentity(r.model, expected, mergedGroups));
         return idx >= 0 ? idx + 1 : null;
       })())
     : null;
-  const mtRank = mtValid && expected
-    ? (modeltrace.expectedRank ?? (() => {
-        const idx = modeltrace.top5.findIndex((r) => sameIdentity(r.model, expected, mergedGroups));
-        return idx >= 0 ? idx + 1 : null;
-      })())
-    : null;
 
-  const expectedRank = { modeldial: mdRank, dubias: dbRank, modeltrace: mtRank };
+  const expectedRank = { dubias: dbRank };
 
-  // Compute cross-engine agreement among engines that actually produced a top prediction
-  const activeTops = [];
-  if (mdTop) activeTops.push({ code: 'MD', model: mdTop, key: canonicalKey(mdTop, mergedGroups) });
-  if (dbTop) activeTops.push({ code: 'DB', model: dbTop, key: canonicalKey(dbTop, mergedGroups) });
-  if (mtTop) activeTops.push({ code: 'MT', model: mtTop, key: canonicalKey(mtTop, mergedGroups) });
-
-  let agreementRate = null;
-  let enginesAgreed = false;
-  let consensusTop = null;
-  if (activeTops.length >= 2) {
-    const freq = new Map();
-    for (const item of activeTops) {
-      const entry = freq.get(item.key) || { count: 0, model: item.model, codes: [] };
-      entry.count += 1;
-      entry.codes.push(item.code);
-      freq.set(item.key, entry);
-    }
-    const sorted = [...freq.values()].sort((a, b) => b.count - a.count);
-    agreementRate = Number((sorted[0].count / activeTops.length).toFixed(4));
-    enginesAgreed = sorted[0].count === activeTops.length;
-    consensusTop = sorted[0].model;
-  } else if (activeTops.length === 1) {
-    consensusTop = activeTops[0].model;
-    enginesAgreed = true;
-  }
-
-  // Build per-engine Chinese diagnostic lines
-  if (modeldial?.available) {
-    if (mdValid) {
-      const mStr = modeldial.margin != null ? `，差值 ${modeldial.margin.toFixed(2)}` : '';
-      detailsZh.push(`ModelDial Top-3：${modeldial.primaryLabels.join(' > ')}${mStr}`);
-    } else if (mdNotModel) {
-      detailsZh.push('ModelDial：序列形态异常（不像语言模型自然生成）。');
-    } else {
-      detailsZh.push('ModelDial：有效整数不足，未能生成排名。');
-    }
-  }
   if (dubias?.available) {
     if (dbValid) {
       const pStr = dubias.probability != null ? `（闭集概率 ${formatPct(dubias.probability)}）` : '（部分样本排名）';
@@ -163,44 +93,30 @@ export function synthesizeEnsemble({
       detailsZh.push('Dubias：有效样本不足，暂不可评分。');
     }
   }
-  if (modeltrace?.available) {
-    if (mtValid) {
-      const p1Str = formatPct(modeltrace.probability);
-      const uStr = formatPct(modeltrace.unknownProbability);
-      if (modeltrace.decision === 'accept') {
-        detailsZh.push(`ModelTrace 归因通过：${modeltrace.acceptedModelName || modeltrace.acceptedModel}（概率 ${p1Str}，未知 ${uStr}）`);
-      } else {
-        detailsZh.push(`ModelTrace 拒判暂不归因：首位 ${modeltrace.predictionName || modeltrace.prediction}（${p1Str}，未知 ${uStr}；${modeltrace.rejectReasonZh || modeltrace.rejectReason}）`);
-      }
-    } else {
-      detailsZh.push('ModelTrace：有效整数不足，暂不可评分。');
-    }
-  }
   if (tokenizer?.available && tokenizer.answered > 0) {
     detailsZh.push(tokenizer.summaryZh);
   }
 
   const baseMeta = {
-    topModel: consensusTop,
-    topModelLabel: consensusTop || null,
+    topModel: dbTop,
+    topModelLabel: dbTop || null,
     expectedRank,
     enginesRun,
     enginesSupportingExpected: [],
-    enginesAgreed,
-    agreementRate,
+    enginesAgreed: true,
+    agreementRate: null,
     lunaSuspected: false,
     lunaSignals: [],
-    openSetRejected: Boolean(modeltrace?.available && modeltrace.decision === 'reject'),
+    openSetRejected: false,
     mergedGroupMatched: false,
-    ambiguityPair: modeldial?.uncertaintyPair || [],
+    ambiguityPair: [],
     detailsZh,
   };
 
-  // 1. Sequence failed / no usable replies across all ran engines
-  if (!mdValid && !dbValid && !mtValid) {
-    const notModel = mdNotModel || dbNotModel;
-    const reason = notModel ? 'sequence_not_model_like' : 'no_valid_replies';
-    const summaryZh = notModel
+  // 1. Sequence failed / not model-like / insufficient valid numbers
+  if (!dbValid) {
+    const reason = dbNotModel ? 'sequence_not_model_like' : 'no_valid_replies';
+    const summaryZh = dbNotModel
       ? '失败 · 序列形态异常（疑似规律或脚本生成）'
       : '失败 · 有效整数不足（每轮需 ≥ 80 个）';
     return {
@@ -212,43 +128,30 @@ export function synthesizeEnsemble({
     };
   }
 
-  // 2. Expected model provided, but unsupported by every active engine in this run
-  if (hasExpected) {
-    const supportedByActive =
-      (modeldial?.available && Boolean(expectedResolution?.engineIds?.modeldial)) ||
-      (dubias?.available && Boolean(expectedResolution?.engineIds?.dubias)) ||
-      (modeltrace?.available && Boolean(expectedResolution?.engineIds?.modeltrace));
-
-    if (!supportedByActive) {
-      const otherEngines = expectedResolution?.engines || [];
-      const hint = otherEngines.length
-        ? `未收录 · 当前引擎不含 ${rawExpected}（${otherEngines.map(engineLabel).join('/')} 已收录）`
-        : `未收录 · ${rawExpected}（最接近 ${consensusTop || '未知'}）`;
-      return {
-        ...baseMeta,
-        verdict: 'unsupported',
-        reason: 'model_not_in_bank',
-        confidence: 'none',
-        summaryZh: hint,
-      };
-    }
+  // 2. Expected model provided, but unsupported by Dubias bank
+  if (hasExpected && !expectedResolution?.engineIds?.dubias) {
+    return {
+      ...baseMeta,
+      verdict: 'unsupported',
+      reason: 'model_not_in_bank',
+      confidence: 'none',
+      summaryZh: `未收录 · ${rawExpected}（最接近 ${dbTop || '未知'}）`,
+    };
   }
 
   // 3. Blind mode (no expected model provided — e.g. manual blind test)
   if (!hasExpected) {
-    const mtAccepted = modeltrace?.decision === 'accept';
-    const strongConsensus =
-      (activeTops.length >= 2 && agreementRate >= 0.66) ||
-      mtAccepted ||
-      (activeTops.length === 1 && (modeldial?.margin == null || modeldial.margin >= 0.5) && (dubias?.margin == null || dubias.margin >= 0.5));
-
-    if (strongConsensus && consensusTop) {
+    const strongBlind =
+      dubias.margin == null ||
+      dubias.margin >= 0.5 ||
+      (dubias.probability ?? 0) >= 0.55;
+    if (strongBlind && dbTop) {
       return {
         ...baseMeta,
         verdict: 'match',
         reason: 'blind_identified',
-        confidence: enginesAgreed && (mtAccepted || activeTops.length >= 2) ? 'high' : 'medium',
-        summaryZh: `识别为 ${consensusTop}${activeTops.length >= 2 ? `（${Math.round(agreementRate * 100)}% 引擎一致）` : ''}`,
+        confidence: (dubias.probability ?? 0) >= 0.55 || (dubias.margin ?? 0) >= 0.5 ? 'high' : 'medium',
+        summaryZh: `识别为 ${dbTop}`,
       };
     }
     return {
@@ -256,107 +159,55 @@ export function synthesizeEnsemble({
       verdict: 'review',
       reason: 'blind_uncertain',
       confidence: 'low',
-      summaryZh: `待复核 · 倾向 ${consensusTop || '未知'}（置信不足，建议 3 轮复测）`,
+      summaryZh: `待复核 · 倾向 ${dbTop || '未知'}（置信不足，建议复测）`,
     };
   }
 
-  // 4. Expected model is known & supported by at least one active engine
-  const supporting = [];
-  let mergedGroupMatched = false;
-  if (mdValid && sameIdentity(mdTop, expected, mergedGroups)) {
-    supporting.push('MD');
-    if (isMergedMatch(mdTop, expected, mergedGroups)) mergedGroupMatched = true;
-  }
-  if (dbValid && sameIdentity(dbTop, expected, mergedGroups)) {
-    supporting.push('DB');
-    if (isMergedMatch(dbTop, expected, mergedGroups)) mergedGroupMatched = true;
-  }
-  if (mtValid && sameIdentity(mtTop, expected, mergedGroups) && (modeltrace.decision === 'accept' || mtRank === 1)) {
-    supporting.push('MT');
-    if (isMergedMatch(mtTop, expected, mergedGroups)) mergedGroupMatched = true;
-  }
-
-  // Track Luna downgrade signals (only when expected itself is NOT a luna model)
-  const lunaSignals = [];
-  if (!expectedIsLuna) {
-    if (mdValid && isLunaModelId(mdTop)) lunaSignals.push(`ModelDial 首选 ${mdTop}`);
-    if (dbValid && isLunaModelId(dbTop)) lunaSignals.push(`Dubias 首选 ${dbTop}`);
-    if (mtValid && isLunaModelId(mtTop) && (modeltrace.decision === 'accept' || (modeltrace.probability ?? 0) >= 0.35)) {
-      lunaSignals.push(`ModelTrace 指向 ${mtTop}（${formatPct(modeltrace.probability)}）`);
-    }
-  }
-
+  // 4. Known expected model supported by Dubias
   const tokenizerInconsistent = tokenizer?.available && tokenizer.claim?.status === 'inconsistent';
   const tokenizerConsistent = tokenizer?.available && tokenizer.claim?.status === 'consistent';
-
-  // Count engines that cover `expected` AND produced a valid ranking
-  const coveringActive = [];
-  if (mdValid && expectedResolution?.engineIds?.modeldial) coveringActive.push('MD');
-  if (dbValid && expectedResolution?.engineIds?.dubias) coveringActive.push('DB');
-  if (mtValid && expectedResolution?.engineIds?.modeltrace) coveringActive.push('MT');
-
-  const mtAcceptsExpected = Boolean(mtValid && modeltrace.decision === 'accept' && sameIdentity(modeltrace.acceptedModel, expected, mergedGroups));
-  const mtAcceptsOther = Boolean(mtValid && modeltrace.decision === 'accept' && !sameIdentity(modeltrace.acceptedModel, expected, mergedGroups));
-  const mtAcceptsLuna = Boolean(!expectedIsLuna && mtValid && modeltrace.decision === 'accept' && isLunaModelId(modeltrace.acceptedModel));
-
-  const mdExpectedInTop3 = mdRank !== null && mdRank <= 3;
-  const dbExpectedInTop3 = dbRank !== null && dbRank <= 3;
-  const mtExpectedInTop3 = mtRank !== null && mtRank <= 3;
-  const expectedInAnyTop3 = mdExpectedInTop3 || dbExpectedInTop3 || mtExpectedInTop3;
+  const matchesExpected = sameIdentity(dbTop, expected, mergedGroups);
+  const mergedGroupMatched = isMergedMatch(dbTop, expected, mergedGroups);
+  const supporting = matchesExpected ? ['DB'] : [];
+  const expectedInTop3 = dbRank !== null && dbRank <= 3;
+  const strongMargin =
+    (dubias.margin != null && dubias.margin >= 0.5) ||
+    (dubias.probability != null && dubias.probability >= 0.65);
 
   // 4a. LUNA downgrade detection
-  const lunaStrong =
-    !expectedIsLuna &&
-    !mtAcceptsExpected &&
-    (mtAcceptsLuna ||
-      (lunaSignals.length >= Math.max(1, Math.ceil(activeTops.length / 2)) && supporting.length === 0));
-
-  if (lunaStrong) {
-    const lunaTarget = (mtAcceptsLuna && modeltrace.acceptedModel) || (mdValid && isLunaModelId(mdTop) && mdTop) || (dbValid && isLunaModelId(dbTop) && dbTop) || 'gpt-6-luna';
+  if (!expectedIsLuna && isLunaModelId(dbTop) && !matchesExpected) {
     return {
       ...baseMeta,
-      topModel: lunaTarget,
-      topModelLabel: lunaTarget,
+      topModel: dbTop,
+      topModelLabel: dbTop,
       enginesSupportingExpected: supporting,
       lunaSuspected: true,
-      lunaSignals,
+      lunaSignals: [`Dubias 首选 ${dbTop}`],
       mergedGroupMatched,
       verdict: 'luna',
       reason: 'luna_downgrade_detected',
-      confidence: lunaSignals.length >= 2 || mtAcceptsLuna ? 'high' : 'medium',
-      summaryZh: `疑似 Luna 降智 → ${lunaTarget}（预期 ${expected}）`,
+      confidence: strongMargin ? 'high' : 'medium',
+      summaryZh: `疑似 Luna 降智 → ${dbTop}（预期 ${expected}）`,
     };
   }
 
-  // 4b. Known ModelDial unresolved pair (e.g. gemini-4-carbon / gemini-4-argon)
-  if (
-    modeldial?.uncertaintyPair?.length &&
-    modeldial.uncertaintyPair.some((id) => sameIdentity(id, expected, mergedGroups)) &&
-    !mtAcceptsOther &&
-    !tokenizerInconsistent
-  ) {
-    return {
-      ...baseMeta,
-      enginesSupportingExpected: supporting,
-      mergedGroupMatched,
-      verdict: 'close',
-      reason: 'known_ambiguous_pair',
-      confidence: 'medium',
-      summaryZh: `相近 · ${modeldial.uncertaintyPair.join(' / ')} 难以单凭指纹区分`,
-    };
-  }
-
-  // 4c. MATCH — strong agreement supporting expected
-  const primaryAgreeExpected =
-    (coveringActive.length > 0 && supporting.length === coveringActive.length && (!mtValid || modeltrace.decision === 'accept' || mtRank === 1)) ||
-    (mtAcceptsExpected && (mdExpectedInTop3 || dbExpectedInTop3 || coveringActive.length === 1)) ||
-    (supporting.includes('MD') && supporting.includes('DB') && (!mtValid || !mtAcceptsOther) && (mtRank == null || mtRank <= 2 || modeltrace.shortSequenceMode));
-
-  if (primaryAgreeExpected && !tokenizerInconsistent) {
+  // 4b. MATCH
+  if (matchesExpected) {
+    if (tokenizerInconsistent) {
+      return {
+        ...baseMeta,
+        enginesSupportingExpected: supporting,
+        mergedGroupMatched,
+        verdict: 'review',
+        reason: 'tokenizer_contradiction',
+        confidence: 'low',
+        summaryZh: `待复核 · 指纹偏 ${expected}，但词表不符（${tokenizer.topClass?.labName || '未知'}）`,
+      };
+    }
     const mergedNote = mergedGroupMatched ? ' · 合并组' : '';
     const tokNote = tokenizerConsistent ? ' · 词表一致' : '';
     const confidence =
-      (mtAcceptsExpected || (supporting.length >= 2 && (modeldial?.margin == null || modeldial.margin >= 0.4)))
+      (dubias.probability ?? 0) >= 0.55 || (dubias.margin ?? 0) >= 0.4
         ? 'high'
         : 'medium';
     return {
@@ -368,93 +219,52 @@ export function synthesizeEnsemble({
       verdict: 'match',
       reason: mergedGroupMatched ? 'merged_group_match' : 'engines_match',
       confidence,
-      summaryZh: `一致 · ${expected}${mergedNote}（${supporting.join('+')} 首位${tokNote}）`,
+      summaryZh: `一致 · ${expected}${mergedNote}（DB 首位${tokNote}）`,
     };
   }
 
-  // Special case: fingerprint matched expected, EXCEPT tokenizer probe explicitly contradicted!
-  if (primaryAgreeExpected && tokenizerInconsistent) {
-    return {
-      ...baseMeta,
-      enginesSupportingExpected: supporting,
-      mergedGroupMatched,
-      verdict: 'review',
-      reason: 'tokenizer_contradiction',
-      confidence: 'low',
-      summaryZh: `待复核 · 指纹偏 ${expected}，但词表不符（${tokenizer.topClass?.labName || '未知'}）`,
-    };
-  }
-
-  // 4d. MISMATCH — clear evidence pointing to a different model
-  const nonExpectedCount = activeTops.filter((t) => !sameIdentity(t.model, expected, mergedGroups)).length;
-  const consensusIsOther = Boolean(consensusTop && !sameIdentity(consensusTop, expected, mergedGroups));
-  const strongPrimaryMargin =
-    (mdValid && modeldial.margin != null && modeldial.margin >= 0.5) ||
-    (dbValid && dubias.margin != null && dubias.margin >= 0.5);
-
+  // 4c. MISMATCH
   const decisiveMismatch =
-    (mtAcceptsOther && nonExpectedCount >= Math.max(1, Math.ceil(activeTops.length / 2))) ||
-    (consensusIsOther && activeTops.length >= 2 && agreementRate >= 0.66 && !expectedInAnyTop3) ||
-    (consensusIsOther && activeTops.length >= 2 && enginesAgreed && strongPrimaryMargin && (!sameFamily(consensusTop, expected) || mtAcceptsOther)) ||
-    (consensusIsOther && tokenizerInconsistent && supporting.length === 0) ||
-    (activeTops.length === 1 && consensusIsOther && !expectedInAnyTop3 && (mtAcceptsOther || strongPrimaryMargin));
+    (!expectedInTop3 && (strongMargin || tokenizerInconsistent)) ||
+    tokenizerInconsistent ||
+    (!sameFamily(dbTop, expected) && strongMargin);
 
   if (decisiveMismatch) {
-    const extraTags = [];
-    if (mtAcceptsOther) extraTags.push(`MT ${formatPct(modeltrace.probability)}`);
-    if (tokenizerInconsistent) extraTags.push('词表不符');
-    const suffix = extraTags.length ? `（${extraTags.join(' · ')}）` : '';
+    const suffix = tokenizerInconsistent ? '（词表不符）' : '';
     return {
       ...baseMeta,
       enginesSupportingExpected: supporting,
       mergedGroupMatched,
       verdict: 'mismatch',
-      reason: mtAcceptsOther ? 'accepted_different_model' : 'cross_engine_mismatch',
-      confidence: mtAcceptsOther || (enginesAgreed && activeTops.length >= 2) || tokenizerInconsistent ? 'high' : 'medium',
-      summaryZh: `不符 → ${consensusTop}${suffix}`,
+      reason: 'dubias_mismatch',
+      confidence: strongMargin || tokenizerInconsistent ? 'high' : 'medium',
+      summaryZh: `不符 → ${dbTop}${suffix}`,
     };
   }
 
-  // 4e. CLOSE — expected is competitive (top-3 or adjacent same-family variant), no decisive mismatch
-  const adjacentSameFamily = Boolean(consensusTop && sameFamily(consensusTop, expected));
-  if (
-    (expectedInAnyTop3 && !mtAcceptsOther && !tokenizerInconsistent) ||
-    (supporting.length >= 1 && adjacentSameFamily && !tokenizerInconsistent)
-  ) {
-    const rankParts = [];
-    if (mdRank) rankParts.push(`MD#${mdRank}`);
-    if (dbRank) rankParts.push(`DB#${dbRank}`);
-    if (mtRank) rankParts.push(`MT#${mtRank}`);
+  // 4d. CLOSE
+  const adjacentSameFamily = Boolean(dbTop && sameFamily(dbTop, expected));
+  if ((expectedInTop3 || adjacentSameFamily) && !tokenizerInconsistent) {
+    const rankTag = dbRank ? `（预期 DB#${dbRank}）` : '';
     return {
       ...baseMeta,
       enginesSupportingExpected: supporting,
       mergedGroupMatched,
       verdict: 'close',
-      reason: adjacentSameFamily ? 'adjacent_variant_close' : 'expected_in_top3',
+      reason: expectedInTop3 ? 'expected_in_top3' : 'adjacent_variant_close',
       confidence: 'medium',
-      summaryZh: `相近 · 首位 ${consensusTop}（预期 ${rankParts.join('/')}）`,
+      summaryZh: `相近 · 首位 ${dbTop}${rankTag}`,
     };
   }
 
-  // 4f. REVIEW — open-set rejection, narrow margin, or unresolved cross-engine disagreement
-  const reviewReasons = [];
-  if (modeltrace?.available && modeltrace.decision === 'reject') {
-    reviewReasons.push('开集拒判');
-  }
-  if (activeTops.length >= 2 && !enginesAgreed) {
-    reviewReasons.push('引擎分歧');
-  }
-  if (!reviewReasons.length) {
-    reviewReasons.push('区分度不足');
-  }
-
+  // 4e. REVIEW fallback
   return {
     ...baseMeta,
     enginesSupportingExpected: supporting,
     mergedGroupMatched,
     verdict: 'review',
-    reason: modeltrace?.decision === 'reject' ? 'open_set_rejected' : 'inconclusive_review',
+    reason: 'inconclusive_review',
     confidence: 'low',
-    summaryZh: `待复核 · ${reviewReasons.join('/')}（首位 ${consensusTop || '未知'}）`,
+    summaryZh: `待复核 · 区分度不足（首位 ${dbTop || '未知'}）`,
   };
 }

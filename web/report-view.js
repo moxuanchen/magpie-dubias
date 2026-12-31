@@ -310,7 +310,7 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
       const text = extractFormatContent(data, format);
       const ext = format === 'csv' ? 'csv' : 'json';
       const mime = data.mimeType || (format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8');
-      const filename = data.filename || `modeldial-report-${runId.slice(0, 8)}.${ext}`;
+      const filename = data.filename || `dubias-report-${runId.slice(0, 8)}.${ext}`;
       downloadFileSafe(filename, text, mime);
       showToast(`已导出 ${filename}`, 'success');
     } catch (error) {

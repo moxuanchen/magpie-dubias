@@ -143,8 +143,8 @@ function createScannerTestEngines({ onScore } = {}) {
       displayName: 'gpt-6.3-astra',
       family: 'gpt',
       familyName: 'GPT',
-      engines: ['MD', 'DB', 'MT'],
-      engineIds: { modeldial: 'gpt-6.3-astra', dubias: 'gpt-6.3-astra', modeltrace: 'gpt-6.3-astra' },
+      engines: ['DB'],
+      engineIds: { dubias: 'gpt-6.3-astra' },
       mergedGroup: null,
       aliases: [],
     },
@@ -158,9 +158,7 @@ function createScannerTestEngines({ onScore } = {}) {
       rerankReady: true,
       combinedVersion: 'streaming-qa-bank',
       engines: {
-        modeldial: { name: 'modeldial', source: 'bundled', version: 'v2', modelCount: 89 },
-        dubias: { name: 'dubias', source: 'bundled', version: 'v2', modelCount: 89, rerankReady: true },
-        modeltrace: { name: 'modeltrace', source: 'bundled', version: 'v6', modelCount: 23 },
+        dubias: { name: 'dubias', source: 'bundled', version: 'shared-detector-v2', modelCount: 89, rerankReady: true },
       },
       catalogSummary: { totalUniqueModels: catalog.length, families: ['gpt'] },
     }),
@@ -175,7 +173,7 @@ function createScannerTestEngines({ onScore } = {}) {
         expected: entry ? entry.id : null,
         supported: Boolean(entry),
         engines: entry ? entry.engines : [],
-        engineIds: entry ? entry.engineIds : { modeldial: null, dubias: null, modeltrace: null },
+        engineIds: entry ? entry.engineIds : { dubias: null },
         mergedGroup: null,
         family: entry?.family ?? null,
         isLunaFamily: false,
@@ -253,13 +251,12 @@ function createScannerTestEngines({ onScore } = {}) {
           accepted: (counts[i] ?? 0) >= 80,
         })),
         dubias: { available: true, decision: 'scored', prediction: exp, probability: 0.94 },
-        modeltrace: { available: true, decision: 'accept', prediction: exp, acceptedModel: exp, probability: 0.91 },
         ensemble: {
           verdict: 'match',
           confidence: 'high',
           topModel: exp,
-          enginesRun: ['DB', 'MT'],
-          agreementRate: 1,
+          enginesRun: ['DB'],
+          agreementRate: null,
           summaryZh: `一致 · ${exp}`,
         },
       };
@@ -1248,7 +1245,7 @@ test('scanner.js per-round retry: retries timeout & short-int replies cleanly, N
           op: 'start',
           provider: 'codex',
           models: ['codex/gpt-6.3-astra'],
-          engineMode: 'modeltrace',
+          engineMode: 'dubias',
           protocol: 'multilingual3',
         });
         const det = await waitForScannerRun(scanner, started.runId);
@@ -1271,7 +1268,7 @@ test('scanner.js per-round retry: retries timeout & short-int replies cleanly, N
 // 5. scanner.js: Concurrent rounds (peakInFlight >= 2) & deterministic [1, 2, 3] order
 // ============================================================================
 
-test('scanner.js concurrent rounds: 3-round dubias & modeltrace run in parallel (peakInFlight >= 2) and keep roundTelemetry ordered [1, 2, 3]', async () => {
+test('scanner.js concurrent rounds: 3-round dubias runs in parallel (peakInFlight >= 2) and keeps roundTelemetry ordered [1, 2, 3]', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'modeldial-conc-'));
   const targetAccount = makeMagpieTarget();
 
@@ -1355,7 +1352,7 @@ test('scanner.js concurrent rounds: 3-round dubias & modeltrace run in parallel 
       }
     }
 
-    // 5b. External source (default roundConcurrency = 3) with modeltrace 3-round
+    // 5b. External source (default roundConcurrency = 3) with dubias 3-round
     {
       const store = createStore(join(dataDir, 'conc-ext.sqlite'));
       let inFlight = 0;
@@ -1406,7 +1403,7 @@ test('scanner.js concurrent rounds: 3-round dubias & modeltrace run in parallel 
       try {
         const started = await scanner.dispatch({
           op: 'startExternal',
-          engineMode: 'modeltrace',
+          engineMode: 'dubias',
           protocol: 'multilingual3',
           targets: [
             {

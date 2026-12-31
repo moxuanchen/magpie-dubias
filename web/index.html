@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="modeldial-page" content="__PAGE_KEY__">
-  <title>ModelDial × Dubias × ModelTrace 模型指纹批检</title>
+  <title>Dubias 模型指纹批检</title>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
 </head>
@@ -146,17 +146,12 @@
         <p id="modelEmpty" class="empty-inline muted" hidden></p>
       </div>
 
-      <!-- Step 3: Compact Engine Switcher & Launch Bar -->
+      <!-- Step 3: Dubias Engine Badge & Launch Bar -->
       <div class="scope-footer">
         <div class="launch-left">
           <span class="step-num mono">3</span>
-          <h2>选引擎</h2>
-          <div id="engineModes" class="segmented engine-segmented" role="radiogroup" aria-label="检测引擎">
-            <button type="button" role="radio" data-mode="ensemble" aria-checked="true" title="同时运行 ModelDial + Dubias + ModelTrace">三引擎融合</button>
-            <button type="button" role="radio" data-mode="modeldial_quick" aria-checked="false" title="1~2 轮自适应，省 Token">ModelDial 快速</button>
-            <button type="button" role="radio" data-mode="dubias" aria-checked="false" title="89+ 模型多语种 3 轮">Dubias</button>
-            <button type="button" role="radio" data-mode="modeltrace" aria-checked="false" title="最新 23 模型与开集拒判">ModelTrace</button>
-          </div>
+          <h2>开始检测</h2>
+          <span class="tag-soft mono">Dubias · 多语种 3 轮</span>
           <span id="estimateText" class="estimate-text mono" role="status">读取范围中…</span>
         </div>
 
@@ -253,14 +248,7 @@
         <ul id="extQueueList" class="queue-list"></ul>
         <div class="scope-footer">
           <div class="inline-btn-group">
-            <span class="select-shell compact-select">
-              <select id="extEngineSelect" aria-label="外部检测引擎">
-                <option value="ensemble">三引擎融合</option>
-                <option value="modeldial_quick">ModelDial 快速</option>
-                <option value="dubias">Dubias</option>
-                <option value="modeltrace">ModelTrace</option>
-              </select>
-            </span>
+            <span class="tag-soft mono">Dubias · 3 轮</span>
             <label class="inline-check">
               <input id="extTokenizerProbe" type="checkbox">
               <span>分词探针</span>
@@ -278,7 +266,7 @@
     <section class="card scope-card" id="panelManual" role="tabpanel" aria-labelledby="tabBtnManual" hidden>
       <div class="step-head">
         <h2>手动盲测</h2>
-        <span class="tag-soft">免 Key · 本地三引擎</span>
+        <span class="tag-soft">免 Key · 本地 Dubias</span>
       </div>
 
       <div class="manual-setup-grid">
@@ -291,44 +279,14 @@
           <input id="manualExpectedModel" class="mono" type="text" list="knownModelsDatalist" placeholder="留空做开集归因" autocomplete="off" spellcheck="false">
           <datalist id="knownModelsDatalist"></datalist>
         </label>
-        <label class="field">
-          <span>引擎</span>
-          <span class="select-shell">
-            <select id="manualEngineSelect">
-              <option value="ensemble">三引擎融合</option>
-              <option value="modeldial_quick">ModelDial 快速</option>
-              <option value="dubias">Dubias</option>
-              <option value="modeltrace">ModelTrace</option>
-            </select>
-          </span>
-        </label>
-        <label class="field">
-          <span>协议</span>
-          <span class="select-shell">
-            <select id="manualProtocolSelect">
-              <option value="adaptive128">128 快速</option>
-              <option value="multilingual3">多语种 3 轮</option>
-            </select>
-          </span>
-        </label>
       </div>
 
       <div class="manual-gen-bar">
         <button id="generateChallengeBtn" class="primary" type="button">生成探针</button>
-        <span id="manualInstructions" class="muted">复制探针提问，粘贴回答即评</span>
+        <span id="manualInstructions" class="muted">复制 3 条多语种探针提问，按序粘贴回答即评</span>
       </div>
 
       <div id="manualPromptsContainer" class="manual-prompts"></div>
-
-      <section id="manualFollowUpBox" class="followup-box" hidden>
-        <div class="followup-head">
-          <h3>补充一轮复测</h3>
-          <button id="copyFollowUpBtn" class="compact-btn accent" type="button">复制追问</button>
-        </div>
-        <pre id="manualFollowUpPrompt" class="code-preview mono"></pre>
-        <textarea id="manualFollowUpReply" class="mono ext-textarea" rows="3" placeholder="粘贴补充轮回答…"></textarea>
-        <button id="submitFollowUpBtn" class="primary compact-btn" type="button">提交补充评分</button>
-      </section>
 
       <div id="manualSubmitBar" class="scope-footer" hidden>
         <label class="inline-check">
@@ -500,15 +458,6 @@
             <span>错峰秒数 (0–60)</span>
             <input id="staggerSeconds" class="mono" type="number" min="0" max="60" step="1" value="1" disabled>
           </label>
-          <label class="field">
-            <span>采集协议</span>
-            <span class="select-shell">
-              <select id="protocolSelect">
-                <option value="adaptive128">自适应 128（1~2 轮）</option>
-                <option value="multilingual3">多语种 3 轮</option>
-              </select>
-            </span>
-          </label>
         </div>
 
         <div class="toggle-list">
@@ -632,10 +581,7 @@
           <button id="saveBankSyncBtn" class="compact-btn" type="button">保存策略</button>
         </div>
         <div class="sync-sources-row">
-          <span class="muted">来源：</span>
-          <label class="inline-check"><input type="checkbox" class="bank-source-chk" value="modeldial" checked><span>ModelDial</span></label>
-          <label class="inline-check"><input type="checkbox" class="bank-source-chk" value="dubias" checked><span>Dubias</span></label>
-          <label class="inline-check"><input type="checkbox" class="bank-source-chk" value="modeltrace" checked><span>ModelTrace</span></label>
+          <span class="muted">来源：Ikaleio/dubias (main)</span>
         </div>
       </section>
 
@@ -653,7 +599,7 @@
     </div>
   </dialog>
 
-  <!-- Detail Drawer: Full 3-Engine Diagnostics, Tokenizer, Thresholds, Telemetry -->
+  <!-- Detail Drawer: Full Dubias Diagnostics, Tokenizer, Rounds, Telemetry -->
   <dialog id="detailDialog" class="modal-dialog modal-drawer" aria-labelledby="detailDialogTitle">
     <div class="modal-head">
       <div class="detail-head-copy">

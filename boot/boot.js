@@ -3,7 +3,7 @@ const retry = document.querySelector('#retry');
 retry.onclick = () => location.reload();
 
 function unavailable() {
-  status.textContent = '暂时无法连接 ModelDial × Dubias × ModelTrace 模型指纹批检服务（默认端口 45678）。请确认插件已启用后点击重试。';
+  status.textContent = '暂时无法连接 Dubias 模型指纹批检服务（默认端口 45678）。请确认插件已启用后点击重试。';
   retry.hidden = false;
 }
 

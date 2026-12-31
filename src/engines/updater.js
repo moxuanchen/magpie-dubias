@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url';
 
 import { decodeDetector } from '../../vendor/code/detector-codec.mjs';
 import { supportsSharedDetector } from '../../vendor/code/shared-detector.mjs';
-import { analyzeGlobalOutputs as analyzeModelTraceV6 } from '../../vendor/code/modeltrace-v6-core.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -17,31 +16,16 @@ export const VENDOR_DATA_DIR = path.join(VENDOR_DIR, 'data');
 export const VENDOR_MANIFEST_PATH = path.join(VENDOR_DIR, 'manifest.json');
 
 export const DEFAULT_UPSTREAM_ENDPOINTS = Object.freeze({
-  modeldial: Object.freeze({
-    pageUrl: 'https://modeldial.com/model-detector?product=codex&from=status',
-    baseUrl: 'https://modeldial.com',
-    v1ManifestUrl: 'https://modeldial.com/fingerprint-v1/asset-manifest.json',
-    v2ManifestUrl: 'https://modeldial.com/fingerprint-v2/asset-manifest.json',
-    v2RulesUrl: 'https://modeldial.com/fingerprint-v2/rules.json',
-    primaryUrl: 'https://modeldial.com/fingerprint-v1/data/primary.json',
-  }),
   dubias: Object.freeze({
     detectorUrl: 'https://raw.githubusercontent.com/Ikaleio/dubias/main/data/shared_detector.bin',
     bankUrl: 'https://raw.githubusercontent.com/Ikaleio/dubias/main/data/unified_bank.json',
     tokenizerUrl: 'https://raw.githubusercontent.com/Ikaleio/dubias/main/data/tokenizer_bank.json',
-  }),
-  modeltrace: Object.freeze({
-    bankUrl: 'https://raw.githubusercontent.com/xqy2006/ModelTrace/main/data/unified_bank.json',
-    provenanceUrl: 'https://raw.githubusercontent.com/xqy2006/ModelTrace/main/codex-plugin/modeltrace-guard/assets/provenance.json',
   }),
 });
 
 const USER_AGENT = 'magpie-dubias/1.0';
 const FETCH_TIMEOUT_MS = 45_000;
 const MAX_DOWNLOAD_BYTES = 80 * 1024 * 1024;
-
-// Deterministic synthetic 128-integer smoke sequence used solely to verify a downloaded ModelTrace bank decodes cleanly.
-const VALIDATION_SAMPLE_TEXT = Array.from({ length: 128 }, (_, i) => ((i * 53 + 17) % 355) + 1).join(', ');
 
 export function sha256Hex(buffer) {
   return crypto.createHash('sha256').update(buffer).digest('hex');
@@ -207,79 +191,6 @@ export function validateTokenizerBank(bank) {
   return bank;
 }
 
-export function validateModelTraceBank(bank, { requireV6 = false } = {}) {
-  if (!bank || typeof bank !== 'object' || !Array.isArray(bank.models) || bank.models.length < 1) {
-    throw new Error('ModelTrace bank must contain a non-empty models array.');
-  }
-  for (const m of bank.models) {
-    if (!m || typeof m.id !== 'string' || !m.id.trim()) {
-      throw new Error('ModelTrace bank contains model entry without valid id.');
-    }
-  }
-  if (bank.v6_portable) {
-    const sources = bank.v6_portable.present_sources;
-    if (!Array.isArray(sources) || sources.length !== bank.models.length) {
-      throw new Error('ModelTrace v6_portable.present_sources does not match models length.');
-    }
-    for (let i = 0; i < sources.length; i += 1) {
-      if (sources[i] !== bank.models[i].id) {
-        throw new Error(`ModelTrace v6_portable.present_sources[${i}] (${sources[i]}) does not match models[${i}].id (${bank.models[i].id}).`);
-      }
-    }
-    // Dry-run decode + score to prove quantized tensors are intact before atomic commit.
-    const smoke = analyzeModelTraceV6([{ text: VALIDATION_SAMPLE_TEXT, expected_count: 128 }], bank);
-    if (
-      !smoke ||
-      !Array.isArray(smoke.results) ||
-      smoke.results.length !== bank.models.length ||
-      !smoke.results.every((r) => typeof r?.probability === 'number' && Number.isFinite(r.probability))
-    ) {
-      throw new Error('ModelTrace v6_portable dry-run verification failed.');
-    }
-    return { schema: bank.schema || 'absolute-dominance-v6-bank', isV6: true };
-  }
-  if (requireV6) {
-    throw new Error('ModelTrace bank missing required v6_portable payload.');
-  }
-  if (bank.robust?.hellinger?.centroids?.length === bank.models.length) {
-    return { schema: bank.schema || 'modeltrace-v1-robust', isV6: false };
-  }
-  throw new Error('ModelTrace bank missing both v6_portable and robust payloads.');
-}
-
-export function validateModelDialRulesV2(rules) {
-  if (!rules || typeof rules !== 'object') throw new Error('ModelDial v2 rules must be a JSON object.');
-  if (!Array.isArray(rules.questions) || rules.questions.length < 1 || !rules.questions[0]?.prompt) {
-    throw new Error('ModelDial v2 rules missing questions.');
-  }
-  if (!rules.followup || typeof rules.followup.margin_below !== 'number') {
-    throw new Error('ModelDial v2 rules missing followup.margin_below.');
-  }
-  return rules;
-}
-
-export function parseModelDialHtmlMeta(html, baseUrl = 'https://modeldial.com') {
-  const out = {};
-  const metaRe = /<meta\b[^>]*>/gi;
-  let match;
-  while ((match = metaRe.exec(String(html))) !== null) {
-    const tag = match[0];
-    const nameMatch = /\bname\s*=\s*["']([^"']+)["']/i.exec(tag);
-    if (!nameMatch) continue;
-    const name = nameMatch[1];
-    if (name !== 'fingerprint-detector-asset' && name !== 'fingerprint-modeltrace-asset') continue;
-    const contentMatch = /\bcontent\s*=\s*["']([^"']+)["']/i.exec(tag);
-    const shaMatch = /\bdata-sha256\s*=\s*["']([a-f0-9]{64})["']/i.exec(tag);
-    if (contentMatch) {
-      out[name] = {
-        url: new URL(contentMatch[1], baseUrl).toString(),
-        sha256: shaMatch ? shaMatch[1].toLowerCase() : null,
-      };
-    }
-  }
-  return out;
-}
-
 function resolveProxyUrl(explicitProxy) {
   return (
     explicitProxy ||
@@ -322,7 +233,7 @@ async function fetchWithCurl(url, { proxyUrl, timeoutMs = FETCH_TIMEOUT_MS, head
 async function fetchWithPowerShell(url, { timeoutMs = FETCH_TIMEOUT_MS } = {}) {
   const tmpFile = path.join(
     process.env.TEMP || process.env.TMP || '.',
-    `md-sync-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.bin`,
+    `db-sync-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.bin`,
   );
   const escapedUrl = url.replace(/'/g, "''");
   const escapedTmp = tmpFile.replace(/'/g, "''");
@@ -382,7 +293,6 @@ export async function fetchBuffer(url, options = {}) {
     return doNativeFetch();
   }
 
-  // Node.js remote request: prefer curl.exe when explicit proxy env is configured (Node fetch ignores HTTP_PROXY by default).
   if (proxyUrl && isWindows) {
     try {
       return await fetchWithCurl(url, { proxyUrl, timeoutMs, headers });
@@ -395,7 +305,6 @@ export async function fetchBuffer(url, options = {}) {
     return await doNativeFetch();
   } catch (err) {
     if (!isWindows) throw err;
-    // Windows system proxy (WinINET) fallback when env proxy vars aren't exported.
     try {
       return await fetchWithPowerShell(url, { timeoutMs });
     } catch {
@@ -433,7 +342,6 @@ function atomicSwapDirectory(targetDir, stagingDir) {
       fs.rmSync(tempOld, { recursive: true, force: true });
     }
   } catch (err) {
-    // Rollback to previous directory state on any filesystem error.
     try {
       if (!fs.existsSync(targetDir) && movedCurrent && fs.existsSync(prevDir)) {
         fs.renameSync(prevDir, targetDir);
@@ -460,319 +368,146 @@ function readMetaSafe(dir) {
 }
 
 /**
- * Resolves the active bank files for a given source ('modeldial' | 'dubias' | 'modeltrace').
- * Checks `<dataDir>/banks/<source>` first, then `<dataDir>/banks/<source>.prev` if active is corrupt,
+ * Resolves the active Dubias bank files.
+ * Checks `<dataDir>/banks/dubias` first, then `<dataDir>/banks/dubias.prev` if active is corrupt,
  * and always falls back cleanly to bundled `vendor/data/`.
  */
-export function loadBankSourceFiles(source, dataDir = null) {
+export function loadBankSourceFiles(source = 'dubias', dataDir = null) {
+  if (source !== 'dubias') {
+    throw new Error(`Unknown bank source: ${source}`);
+  }
   const root = banksRootDir(dataDir);
   const candidates = [];
   if (root) {
-    candidates.push({ dir: path.join(root, source), origin: 'cached' });
-    candidates.push({ dir: path.join(root, `${source}.prev`), origin: 'cached_backup' });
+    candidates.push({ dir: path.join(root, 'dubias'), origin: 'cached' });
+    candidates.push({ dir: path.join(root, 'dubias.prev'), origin: 'cached_backup' });
   }
 
   for (const cand of candidates) {
     if (!fs.existsSync(cand.dir)) continue;
     try {
-      if (source === 'modeldial') {
-        const detPath = path.join(cand.dir, 'detector.bin.gz');
-        const priPath = path.join(cand.dir, 'primary.json');
-        const supPath = path.join(cand.dir, 'modeltrace.json.gz');
-        const rulesPath = path.join(cand.dir, 'rules-v2.json');
-        if (!fs.existsSync(detPath) || !fs.existsSync(priPath)) continue;
-        const primary = JSON.parse(fs.readFileSync(priPath, 'utf8'));
-        const { artifact, sha256 } = validateDetectorBuffer(fs.readFileSync(detPath), primary);
-        const supplemental = fs.existsSync(supPath)
-          ? readJsonMaybeGzip(supPath)
-          : readJsonMaybeGzip(path.join(VENDOR_DATA_DIR, 'modeldial-modeltrace.json.gz'));
-        const rulesV2 = fs.existsSync(rulesPath)
-          ? validateModelDialRulesV2(JSON.parse(fs.readFileSync(rulesPath, 'utf8')))
-          : JSON.parse(fs.readFileSync(path.join(VENDOR_DATA_DIR, 'modeldial-v2-rules.json'), 'utf8'));
-        const meta = readMetaSafe(cand.dir);
-        return {
-          origin: cand.origin,
-          detector: artifact,
-          detectorSha256: sha256,
-          primary,
-          supplemental,
-          rulesV2,
-          updatedAt: meta?.updatedAt || primary.built_at || null,
-        };
+      const detPath = path.join(cand.dir, 'shared_detector.bin.gz');
+      const priPath = path.join(cand.dir, 'primary.json');
+      const tokPath = path.join(cand.dir, 'tokenizer_bank.json.gz');
+      if (!fs.existsSync(detPath) && !fs.existsSync(tokPath)) continue;
+      let detector = null;
+      let detectorSha256 = null;
+      let primary = null;
+      if (fs.existsSync(detPath)) {
+        const parsedPrimary = fs.existsSync(priPath) ? JSON.parse(fs.readFileSync(priPath, 'utf8')) : null;
+        const validated = validateDetectorBuffer(fs.readFileSync(detPath), parsedPrimary);
+        detector = validated.artifact;
+        detectorSha256 = validated.sha256;
+        primary = parsedPrimary || projectPrimaryBank(null, detector);
+      } else {
+        const bundledPri = JSON.parse(fs.readFileSync(path.join(VENDOR_DATA_DIR, 'primary.json'), 'utf8'));
+        const validated = validateDetectorBuffer(fs.readFileSync(path.join(VENDOR_DATA_DIR, 'detector.bin.gz')), bundledPri);
+        detector = validated.artifact;
+        detectorSha256 = validated.sha256;
+        primary = bundledPri;
       }
-      if (source === 'dubias') {
-        const detPath = path.join(cand.dir, 'shared_detector.bin.gz');
-        const priPath = path.join(cand.dir, 'primary.json');
-        const tokPath = path.join(cand.dir, 'tokenizer_bank.json.gz');
-        if (!fs.existsSync(detPath) && !fs.existsSync(tokPath)) continue;
-        let detector = null;
-        let detectorSha256 = null;
-        let primary = null;
-        if (fs.existsSync(detPath)) {
-          const parsedPrimary = fs.existsSync(priPath) ? JSON.parse(fs.readFileSync(priPath, 'utf8')) : null;
-          const validated = validateDetectorBuffer(fs.readFileSync(detPath), parsedPrimary);
-          detector = validated.artifact;
-          detectorSha256 = validated.sha256;
-          primary = parsedPrimary || projectPrimaryBank(null, detector);
-        }
-        const tokenizerBank = fs.existsSync(tokPath)
-          ? validateTokenizerBank(readJsonMaybeGzip(tokPath))
-          : validateTokenizerBank(readJsonMaybeGzip(path.join(VENDOR_DATA_DIR, 'dubias-tokenizer-bank.json.gz')));
-        const meta = readMetaSafe(cand.dir);
-        return {
-          origin: cand.origin,
-          detector,
-          detectorSha256,
-          primary,
-          tokenizerBank,
-          updatedAt: meta?.updatedAt || primary?.built_at || null,
-        };
-      }
-      if (source === 'modeltrace') {
-        const bankPath = path.join(cand.dir, 'unified_bank.json.gz');
-        if (!fs.existsSync(bankPath)) continue;
-        const raw = readFileMaybeGzip(bankPath);
-        const bank = JSON.parse(raw.toString('utf8'));
-        validateModelTraceBank(bank);
-        const meta = readMetaSafe(cand.dir);
-        return {
-          origin: cand.origin,
-          bank,
-          bankSha256: sha256Hex(raw),
-          updatedAt: meta?.updatedAt || bank.built_at || null,
-        };
-      }
+      const tokRaw = fs.existsSync(tokPath)
+        ? readFileMaybeGzip(tokPath)
+        : readFileMaybeGzip(path.join(VENDOR_DATA_DIR, 'dubias-tokenizer-bank.json.gz'));
+      const tokenizerBank = validateTokenizerBank(JSON.parse(tokRaw.toString('utf8')));
+      const tokenizerSha256 = sha256Hex(tokRaw);
+      const meta = readMetaSafe(cand.dir);
+      return {
+        origin: cand.origin,
+        detector,
+        detectorSha256,
+        primary,
+        tokenizerBank,
+        tokenizerSha256,
+        updatedAt: meta?.updatedAt || primary?.built_at || null,
+      };
     } catch {
       // Corrupt cached bank — fall through to backup or bundled vendor data.
     }
   }
 
-  // Fallback to bundled vendor/data
   const manifest = readVendorManifest();
-  if (source === 'modeldial') {
-    const primary = JSON.parse(fs.readFileSync(path.join(VENDOR_DATA_DIR, 'primary.json'), 'utf8'));
-    const { artifact, sha256 } = validateDetectorBuffer(
-      fs.readFileSync(path.join(VENDOR_DATA_DIR, 'detector.bin.gz')),
-      primary,
-    );
-    const supplemental = readJsonMaybeGzip(path.join(VENDOR_DATA_DIR, 'modeldial-modeltrace.json.gz'));
-    const rulesV2 = JSON.parse(fs.readFileSync(path.join(VENDOR_DATA_DIR, 'modeldial-v2-rules.json'), 'utf8'));
-    return {
-      origin: 'bundled',
-      detector: artifact,
-      detectorSha256: sha256,
-      primary,
-      supplemental,
-      rulesV2,
-      updatedAt: manifest.syncedAt,
-    };
-  }
-  if (source === 'dubias') {
-    const dubiasPriRel = manifest.sources?.dubias?.primary?.file || 'data/primary.json';
-    const dubiasDetRel = manifest.sources?.dubias?.detector?.file || 'data/detector.bin.gz';
-    const priPath = path.join(VENDOR_DIR, dubiasPriRel);
-    const detPath = path.join(VENDOR_DIR, dubiasDetRel);
-    const primary = JSON.parse(fs.readFileSync(fs.existsSync(priPath) ? priPath : path.join(VENDOR_DATA_DIR, 'primary.json'), 'utf8'));
-    const { artifact, sha256 } = validateDetectorBuffer(
-      fs.readFileSync(fs.existsSync(detPath) ? detPath : path.join(VENDOR_DATA_DIR, 'detector.bin.gz')),
-      primary,
-    );
-    const tokenizerBank = validateTokenizerBank(
-      readJsonMaybeGzip(path.join(VENDOR_DATA_DIR, 'dubias-tokenizer-bank.json.gz')),
-    );
-    return {
-      origin: 'bundled',
-      detector: artifact,
-      detectorSha256: sha256,
-      primary,
-      tokenizerBank,
-      updatedAt: manifest.syncedAt,
-    };
-  }
-  if (source === 'modeltrace') {
-    const raw = readFileMaybeGzip(path.join(VENDOR_DATA_DIR, 'modeltrace-v6-bank.json.gz'));
-    const bank = JSON.parse(raw.toString('utf8'));
-    validateModelTraceBank(bank);
-    return {
-      origin: 'bundled',
-      bank,
-      bankSha256: sha256Hex(raw),
-      updatedAt: manifest.syncedAt,
-    };
-  }
-  throw new Error(`Unknown bank source: ${source}`);
+  const dubiasPriRel = manifest.sources?.dubias?.primary?.file || 'data/primary.json';
+  const dubiasDetRel = manifest.sources?.dubias?.detector?.file || 'data/detector.bin.gz';
+  const priPath = path.join(VENDOR_DIR, dubiasPriRel);
+  const detPath = path.join(VENDOR_DIR, dubiasDetRel);
+  const primary = JSON.parse(fs.readFileSync(fs.existsSync(priPath) ? priPath : path.join(VENDOR_DATA_DIR, 'primary.json'), 'utf8'));
+  const { artifact, sha256 } = validateDetectorBuffer(
+    fs.readFileSync(fs.existsSync(detPath) ? detPath : path.join(VENDOR_DATA_DIR, 'detector.bin.gz')),
+    primary,
+  );
+  const tokRaw = readFileMaybeGzip(path.join(VENDOR_DATA_DIR, 'dubias-tokenizer-bank.json.gz'));
+  const tokenizerBank = validateTokenizerBank(JSON.parse(tokRaw.toString('utf8')));
+  const tokenizerSha256 = sha256Hex(tokRaw);
+  return {
+    origin: 'bundled',
+    detector: artifact,
+    detectorSha256: sha256,
+    primary,
+    tokenizerBank,
+    tokenizerSha256,
+    updatedAt: manifest.syncedAt,
+  };
 }
 
 function mergeEndpoints(customEndpoints) {
   return {
-    modeldial: { ...DEFAULT_UPSTREAM_ENDPOINTS.modeldial, ...(customEndpoints?.modeldial || {}) },
     dubias: { ...DEFAULT_UPSTREAM_ENDPOINTS.dubias, ...(customEndpoints?.dubias || {}) },
-    modeltrace: { ...DEFAULT_UPSTREAM_ENDPOINTS.modeltrace, ...(customEndpoints?.modeltrace || {}) },
   };
 }
 
-function getCurrentInfo(source, dataDir) {
-  const loaded = loadBankSourceFiles(source, dataDir);
-  if (source === 'modeldial') {
-    return {
-      sha256: loaded.detectorSha256,
-      builtAt: loaded.primary?.built_at || null,
-      modelIds: (loaded.primary?.models || []).map((m) => m.id),
-      primary: loaded.primary,
-    };
-  }
-  if (source === 'dubias') {
-    return {
-      sha256: loaded.detectorSha256,
-      builtAt: loaded.primary?.built_at || null,
-      modelIds: (loaded.primary?.models || []).map((m) => m.id),
-      primary: loaded.primary,
-    };
-  }
+function getCurrentInfo(dataDir) {
+  const loaded = loadBankSourceFiles('dubias', dataDir);
   return {
-    sha256: loaded.bankSha256,
-    builtAt: loaded.bank?.built_at || null,
-    modelIds: (loaded.bank?.models || []).map((m) => m.id),
-  };
-}
-
-async function discoverModelDialUpstream(ep, fetchOpts) {
-  let htmlMeta = {};
-  try {
-    const htmlBuf = await fetchBuffer(ep.pageUrl, fetchOpts);
-    htmlMeta = parseModelDialHtmlMeta(htmlBuf.toString('utf8'), ep.baseUrl);
-  } catch {
-    // Allow manifest-only discovery if page HTML is unavailable in tests.
-  }
-
-  let v1Manifest = null;
-  try {
-    v1Manifest = await fetchJson(ep.v1ManifestUrl, fetchOpts);
-  } catch {}
-
-  let v2Manifest = null;
-  try {
-    v2Manifest = await fetchJson(ep.v2ManifestUrl, fetchOpts);
-  } catch {}
-
-  const detAsset = htmlMeta['fingerprint-detector-asset'];
-  const mtAsset = htmlMeta['fingerprint-modeltrace-asset'];
-  const detectorSha = ep.expectedDetectorSha256 || detAsset?.sha256 || v1Manifest?.assets?.['data/detector.bin']?.sha256 || null;
-  const primarySha = ep.expectedPrimarySha256 || v1Manifest?.assets?.['data/primary.json']?.sha256 || null;
-  const supplementalSha = ep.expectedSupplementalSha256 || mtAsset?.sha256 || v1Manifest?.assets?.['data/modeltrace.json']?.sha256 || null;
-  const rulesV2Sha = ep.expectedRulesV2Sha256 || v2Manifest?.rulesHash || null;
-
-  const detectorUrl = ep.detectorUrl || detAsset?.url || new URL('/fingerprint-v1/data/detector.bin.gz', ep.baseUrl).toString();
-  const supplementalUrl = ep.supplementalUrl || mtAsset?.url || new URL('/fingerprint-v1/data/modeltrace.json.gz', ep.baseUrl).toString();
-
-  return {
-    detectorUrl,
-    detectorSha,
-    primaryUrl: ep.primaryUrl,
-    primarySha,
-    supplementalUrl,
-    supplementalSha,
-    rulesV2Url: ep.v2RulesUrl,
-    rulesV2Sha,
+    sha256: loaded.detectorSha256,
+    tokenizerSha256: loaded.tokenizerSha256,
+    builtAt: loaded.primary?.built_at || null,
+    modelIds: (loaded.primary?.models || []).map((m) => m.id),
+    primary: loaded.primary,
   };
 }
 
 export async function checkBankUpdates(options = {}) {
   const dataDir = options.dataDir || null;
-  const sources = Array.isArray(options.sources) && options.sources.length
-    ? options.sources
-    : ['modeldial', 'dubias', 'modeltrace'];
   const ep = mergeEndpoints(options.endpoints);
   const fetchOpts = { proxyUrl: options.proxyUrl, fetcher: options.fetcher, timeoutMs: options.timeoutMs };
   const result = {};
 
-  for (const source of sources) {
-    const current = getCurrentInfo(source, dataDir);
-    try {
-      if (source === 'modeldial') {
-        const remote = await discoverModelDialUpstream(ep.modeldial, fetchOpts);
-        let remoteBuiltAt = null;
-        try {
-          const pri = await fetchJson(remote.primaryUrl, fetchOpts);
-          remoteBuiltAt = pri?.built_at || null;
-        } catch {}
-        const hasUpdate = Boolean(
-          (remote.detectorSha && remote.detectorSha !== current.sha256) ||
-          (remoteBuiltAt && remoteBuiltAt !== current.builtAt),
-        );
-        result.modeldial = {
-          source: 'modeldial',
-          ok: true,
-          hasUpdate,
-          currentSha256: current.sha256,
-          remoteSha256: remote.detectorSha,
-          currentBuiltAt: current.builtAt,
-          remoteBuiltAt,
-          error: null,
-        };
-      } else if (source === 'dubias') {
-        let remoteSha = ep.dubias.expectedDetectorSha256 || null;
-        let remoteBuiltAt = null;
-        if (ep.dubias.primaryUrl) {
-          const pri = await fetchJson(ep.dubias.primaryUrl, fetchOpts);
-          remoteBuiltAt = pri?.built_at || null;
-        }
-        if (!remoteSha) {
-          const detBuf = await fetchBuffer(ep.dubias.detectorUrl, fetchOpts);
-          const validated = validateDetectorBuffer(detBuf);
-          remoteSha = validated.sha256;
-          remoteBuiltAt = validated.artifact.bank_built_at || remoteBuiltAt;
-        }
-        result.dubias = {
-          source: 'dubias',
-          ok: true,
-          hasUpdate: Boolean(remoteSha && remoteSha !== current.sha256),
-          currentSha256: current.sha256,
-          remoteSha256: remoteSha,
-          currentBuiltAt: current.builtAt,
-          remoteBuiltAt,
-          error: null,
-        };
-      } else if (source === 'modeltrace') {
-        let remoteSha = ep.modeltrace.expectedSha256 || null;
-        let remoteBuiltAt = null;
-        if (!remoteSha && ep.modeltrace.provenanceUrl) {
-          try {
-            const prov = await fetchJson(ep.modeltrace.provenanceUrl, fetchOpts);
-            remoteSha = prov?.bank_sha256 || prov?.unified_bank_sha256 || prov?.sha256 || null;
-            remoteBuiltAt = prov?.built_at || null;
-          } catch {}
-        }
-        if (!remoteSha) {
-          const rawBuf = maybeGunzip(await fetchBuffer(ep.modeltrace.bankUrl, fetchOpts));
-          remoteSha = sha256Hex(rawBuf);
-          try {
-            remoteBuiltAt = JSON.parse(rawBuf.toString('utf8')).built_at || null;
-          } catch {}
-        }
-        result.modeltrace = {
-          source: 'modeltrace',
-          ok: true,
-          hasUpdate: Boolean(remoteSha && remoteSha !== current.sha256),
-          currentSha256: current.sha256,
-          remoteSha256: remoteSha,
-          currentBuiltAt: current.builtAt,
-          remoteBuiltAt,
-          error: null,
-        };
-      }
-    } catch (err) {
-      result[source] = {
-        source,
-        ok: false,
-        hasUpdate: false,
-        currentSha256: current.sha256,
-        remoteSha256: null,
-        currentBuiltAt: current.builtAt,
-        remoteBuiltAt: null,
-        error: err?.message || String(err),
-      };
+  const current = getCurrentInfo(dataDir);
+  try {
+    let remoteSha = ep.dubias.expectedDetectorSha256 || null;
+    let remoteBuiltAt = null;
+    if (ep.dubias.primaryUrl) {
+      const pri = await fetchJson(ep.dubias.primaryUrl, fetchOpts);
+      remoteBuiltAt = pri?.built_at || null;
     }
+    if (!remoteSha) {
+      const detBuf = await fetchBuffer(ep.dubias.detectorUrl, fetchOpts);
+      const validated = validateDetectorBuffer(detBuf);
+      remoteSha = validated.sha256;
+      remoteBuiltAt = validated.artifact.bank_built_at || remoteBuiltAt;
+    }
+    result.dubias = {
+      source: 'dubias',
+      ok: true,
+      hasUpdate: Boolean(remoteSha && remoteSha !== current.sha256),
+      currentSha256: current.sha256,
+      remoteSha256: remoteSha,
+      currentBuiltAt: current.builtAt,
+      remoteBuiltAt,
+      error: null,
+    };
+  } catch (err) {
+    result.dubias = {
+      source: 'dubias',
+      ok: false,
+      hasUpdate: false,
+      currentSha256: current.sha256,
+      remoteSha256: null,
+      currentBuiltAt: current.builtAt,
+      remoteBuiltAt: null,
+      error: err?.message || String(err),
+    };
   }
 
   return {
@@ -787,9 +522,6 @@ export async function syncBankFiles(options = {}) {
   if (!dataDir) {
     throw new Error('syncBanks requires dataDir to persist updated fingerprint banks.');
   }
-  const sources = Array.isArray(options.sources) && options.sources.length
-    ? options.sources
-    : ['modeldial', 'dubias', 'modeltrace'];
   const force = Boolean(options.force);
   const ep = mergeEndpoints(options.endpoints);
   const fetchOpts = { proxyUrl: options.proxyUrl, fetcher: options.fetcher, timeoutMs: options.timeoutMs };
@@ -800,254 +532,112 @@ export async function syncBankFiles(options = {}) {
   const results = {};
   let anyUpdated = false;
 
-  for (const source of sources) {
-    const current = getCurrentInfo(source, dataDir);
-    const prevSet = new Set(current.modelIds);
-    const targetDir = path.join(root, source);
-    const stagingDir = path.join(root, `${source}.staging.${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  const current = getCurrentInfo(dataDir);
+  const prevSet = new Set(current.modelIds);
+  const targetDir = path.join(root, 'dubias');
+  const stagingDir = path.join(root, `dubias.staging.${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
 
-    try {
-      if (source === 'modeldial') {
-        const remote = await discoverModelDialUpstream(ep.modeldial, fetchOpts);
-        if (!force && remote.detectorSha && remote.detectorSha === current.sha256) {
-          results.modeldial = {
-            source: 'modeldial',
-            status: 'up_to_date',
-            previousSha256: current.sha256,
-            newSha256: current.sha256,
-            modelCount: current.modelIds.length,
-            addedModels: [],
-            error: null,
-          };
-          continue;
-        }
+  try {
+    const detBuf = await fetchBuffer(ep.dubias.detectorUrl, fetchOpts);
+    const { raw: detRaw, artifact, sha256: detSha } = validateDetectorBuffer(detBuf);
+    if (ep.dubias.expectedDetectorSha256 && detSha !== ep.dubias.expectedDetectorSha256) {
+      throw new Error(`Dubias shared_detector.bin SHA-256 mismatch (expected ${ep.dubias.expectedDetectorSha256}, got ${detSha})`);
+    }
 
-        const primaryBuf = await fetchBuffer(remote.primaryUrl, fetchOpts);
-        const primaryRaw = maybeGunzip(primaryBuf);
-        if (remote.primarySha && sha256Hex(primaryRaw) !== remote.primarySha) {
-          throw new Error(`ModelDial primary.json SHA-256 mismatch (expected ${remote.primarySha}, got ${sha256Hex(primaryRaw)})`);
-        }
-        const primaryJson = JSON.parse(primaryRaw.toString('utf8'));
-
-        const detBuf = await fetchBuffer(remote.detectorUrl, fetchOpts);
-        const { raw: detRaw, artifact, sha256: detSha } = validateDetectorBuffer(detBuf, primaryJson);
-        if (remote.detectorSha && detSha !== remote.detectorSha) {
-          throw new Error(`ModelDial detector.bin SHA-256 mismatch (expected ${remote.detectorSha}, got ${detSha})`);
-        }
-
-        let supGz = null;
-        let supSha = null;
-        let supCount = 0;
-        if (remote.supplementalUrl) {
-          const supBuf = await fetchBuffer(remote.supplementalUrl, fetchOpts);
-          const supRaw = maybeGunzip(supBuf);
-          supSha = sha256Hex(supRaw);
-          if (remote.supplementalSha && supSha !== remote.supplementalSha) {
-            throw new Error(`ModelDial modeltrace.json SHA-256 mismatch (expected ${remote.supplementalSha}, got ${supSha})`);
-          }
-          const supJson = JSON.parse(supRaw.toString('utf8'));
-          validateModelTraceBank(supJson, { requireV6: false });
-          supCount = supJson.models.length;
-          supGz = ensureGzipped(supRaw);
-        }
-
-        let rulesV2Json = null;
-        let rulesV2Sha = null;
-        if (remote.rulesV2Url) {
-          const rulesRaw = maybeGunzip(await fetchBuffer(remote.rulesV2Url, fetchOpts));
-          rulesV2Sha = sha256Hex(rulesRaw);
-          if (remote.rulesV2Sha && rulesV2Sha !== remote.rulesV2Sha) {
-            throw new Error(`ModelDial rules.json SHA-256 mismatch (expected ${remote.rulesV2Sha}, got ${rulesV2Sha})`);
-          }
-          rulesV2Json = validateModelDialRulesV2(JSON.parse(rulesRaw.toString('utf8')));
-        }
-
-        const projectedPrimary = projectPrimaryBank(primaryJson, artifact, current.primary);
-        fs.mkdirSync(stagingDir, { recursive: true });
-        fs.writeFileSync(path.join(stagingDir, 'detector.bin.gz'), ensureGzipped(detRaw));
-        fs.writeFileSync(path.join(stagingDir, 'primary.json'), JSON.stringify(projectedPrimary));
-        if (supGz) fs.writeFileSync(path.join(stagingDir, 'modeltrace.json.gz'), supGz);
-        if (rulesV2Json) fs.writeFileSync(path.join(stagingDir, 'rules-v2.json'), JSON.stringify(rulesV2Json, null, 2));
-        fs.writeFileSync(
-          path.join(stagingDir, 'meta.json'),
-          JSON.stringify({
-            source: 'modeldial',
-            updatedAt: new Date().toISOString(),
-            builtAt: projectedPrimary.built_at,
-            rulesVersion: rulesV2Json?.version || null,
-            modelCount: projectedPrimary.models.length,
-            supplementalModelCount: supCount,
-            detectorSha256: detSha,
-            primarySha256: sha256Hex(primaryRaw),
-            supplementalSha256: supSha,
-            rulesV2Sha256: rulesV2Sha,
-          }, null, 2),
-        );
-
-        atomicSwapDirectory(targetDir, stagingDir);
-        const addedModels = projectedPrimary.models.map((m) => m.id).filter((id) => !prevSet.has(id));
-        anyUpdated = true;
-        results.modeldial = {
-          source: 'modeldial',
-          status: 'updated',
-          previousSha256: current.sha256,
-          newSha256: detSha,
-          modelCount: projectedPrimary.models.length,
-          addedModels,
-          error: null,
-        };
-      } else if (source === 'dubias') {
-        const detBuf = await fetchBuffer(ep.dubias.detectorUrl, fetchOpts);
-        const { raw: detRaw, artifact, sha256: detSha } = validateDetectorBuffer(detBuf);
-        if (ep.dubias.expectedDetectorSha256 && detSha !== ep.dubias.expectedDetectorSha256) {
-          throw new Error(`Dubias shared_detector.bin SHA-256 mismatch (expected ${ep.dubias.expectedDetectorSha256}, got ${detSha})`);
-        }
-
-        let tokenizerRaw = null;
-        let tokenizerSha = null;
-        let tokenizerJson = null;
-        if (ep.dubias.tokenizerUrl) {
-          try {
-            const tokBuf = await fetchBuffer(ep.dubias.tokenizerUrl, fetchOpts);
-            tokenizerRaw = maybeGunzip(tokBuf);
-            tokenizerSha = sha256Hex(tokenizerRaw);
-            if (ep.dubias.expectedTokenizerSha256 && tokenizerSha !== ep.dubias.expectedTokenizerSha256) {
-              throw new Error(`Dubias tokenizer_bank.json SHA-256 mismatch (expected ${ep.dubias.expectedTokenizerSha256}, got ${tokenizerSha})`);
-            }
-            tokenizerJson = validateTokenizerBank(JSON.parse(tokenizerRaw.toString('utf8')));
-          } catch (tokErr) {
-            if (ep.dubias.expectedTokenizerSha256) throw tokErr;
-          }
-        }
-
-        if (!force && detSha === current.sha256 && !tokenizerRaw) {
-          results.dubias = {
-            source: 'dubias',
-            status: 'up_to_date',
-            previousSha256: current.sha256,
-            newSha256: current.sha256,
-            modelCount: current.modelIds.length,
-            addedModels: [],
-            error: null,
-          };
-          continue;
-        }
-
-        let rawPrimaryOrBank = null;
-        if (ep.dubias.primaryUrl) {
-          try {
-            rawPrimaryOrBank = await fetchJson(ep.dubias.primaryUrl, fetchOpts);
-          } catch {}
-        }
-        if (!rawPrimaryOrBank && ep.dubias.bankUrl) {
-          try {
-            rawPrimaryOrBank = await fetchJson(ep.dubias.bankUrl, fetchOpts);
-          } catch {}
-        }
-        const projectedPrimary = projectPrimaryBank(rawPrimaryOrBank, artifact, current.primary);
-        if (!supportsSharedDetector(projectedPrimary, artifact)) {
-          throw new Error('Dubias projected primary bank does not match shared_detector.bin.');
-        }
-
-        fs.mkdirSync(stagingDir, { recursive: true });
-        fs.writeFileSync(path.join(stagingDir, 'shared_detector.bin.gz'), ensureGzipped(detRaw));
-        fs.writeFileSync(path.join(stagingDir, 'primary.json'), JSON.stringify(projectedPrimary));
-        if (tokenizerRaw) {
-          fs.writeFileSync(path.join(stagingDir, 'tokenizer_bank.json.gz'), ensureGzipped(tokenizerRaw));
-        }
-        fs.writeFileSync(
-          path.join(stagingDir, 'meta.json'),
-          JSON.stringify({
-            source: 'dubias',
-            updatedAt: new Date().toISOString(),
-            builtAt: projectedPrimary.built_at,
-            modelCount: projectedPrimary.models.length,
-            detectorSha256: detSha,
-            tokenizerSha256: tokenizerSha,
-            tokenizerClasses: tokenizerJson?.classes?.length ?? null,
-            tokenizerProbes: tokenizerJson?.probes?.length ?? null,
-          }, null, 2),
-        );
-
-        atomicSwapDirectory(targetDir, stagingDir);
-        const addedModels = projectedPrimary.models.map((m) => m.id).filter((id) => !prevSet.has(id));
-        anyUpdated = true;
-        results.dubias = {
-          source: 'dubias',
-          status: detSha === current.sha256 && !force ? 'up_to_date' : 'updated',
-          previousSha256: current.sha256,
-          newSha256: detSha,
-          modelCount: projectedPrimary.models.length,
-          addedModels,
-          error: null,
-        };
-      } else if (source === 'modeltrace') {
-        const bankBuf = await fetchBuffer(ep.modeltrace.bankUrl, fetchOpts);
-        const bankRaw = maybeGunzip(bankBuf);
-        const bankSha = sha256Hex(bankRaw);
-
-        if (ep.modeltrace.expectedSha256 && bankSha !== ep.modeltrace.expectedSha256) {
-          throw new Error(`ModelTrace unified_bank.json SHA-256 mismatch (expected ${ep.modeltrace.expectedSha256}, got ${bankSha})`);
-        }
-
-        if (!force && bankSha === current.sha256) {
-          results.modeltrace = {
-            source: 'modeltrace',
-            status: 'up_to_date',
-            previousSha256: current.sha256,
-            newSha256: current.sha256,
-            modelCount: current.modelIds.length,
-            addedModels: [],
-            error: null,
-          };
-          continue;
-        }
-
-        const bankJson = JSON.parse(bankRaw.toString('utf8'));
-        const { schema } = validateModelTraceBank(bankJson, { requireV6: false });
-
-        fs.mkdirSync(stagingDir, { recursive: true });
-        fs.writeFileSync(path.join(stagingDir, 'unified_bank.json.gz'), ensureGzipped(bankRaw));
-        fs.writeFileSync(
-          path.join(stagingDir, 'meta.json'),
-          JSON.stringify({
-            source: 'modeltrace',
-            updatedAt: new Date().toISOString(),
-            builtAt: bankJson.built_at || null,
-            schema,
-            modelCount: bankJson.models.length,
-            bankSha256: bankSha,
-          }, null, 2),
-        );
-
-        atomicSwapDirectory(targetDir, stagingDir);
-        const addedModels = bankJson.models.map((m) => m.id).filter((id) => !prevSet.has(id));
-        anyUpdated = true;
-        results.modeltrace = {
-          source: 'modeltrace',
-          status: 'updated',
-          previousSha256: current.sha256,
-          newSha256: bankSha,
-          modelCount: bankJson.models.length,
-          addedModels,
-          error: null,
-        };
-      }
-    } catch (err) {
+    let tokenizerRaw = null;
+    let tokenizerSha = null;
+    let tokenizerJson = null;
+    if (ep.dubias.tokenizerUrl) {
       try {
-        if (fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true });
-      } catch {}
-      const hadExisting = fs.existsSync(targetDir);
-      results[source] = {
-        source,
-        status: hadExisting ? 'rolled_back' : 'failed',
+        const tokBuf = await fetchBuffer(ep.dubias.tokenizerUrl, fetchOpts);
+        tokenizerRaw = maybeGunzip(tokBuf);
+        tokenizerSha = sha256Hex(tokenizerRaw);
+        if (ep.dubias.expectedTokenizerSha256 && tokenizerSha !== ep.dubias.expectedTokenizerSha256) {
+          throw new Error(`Dubias tokenizer_bank.json SHA-256 mismatch (expected ${ep.dubias.expectedTokenizerSha256}, got ${tokenizerSha})`);
+        }
+        tokenizerJson = validateTokenizerBank(JSON.parse(tokenizerRaw.toString('utf8')));
+      } catch (tokErr) {
+        if (ep.dubias.expectedTokenizerSha256) throw tokErr;
+      }
+    }
+
+    const detectorChanged = detSha !== current.sha256;
+    const tokenizerChanged = Boolean(tokenizerSha && tokenizerSha !== current.tokenizerSha256);
+
+    if (!force && !detectorChanged && !tokenizerChanged) {
+      results.dubias = {
+        source: 'dubias',
+        status: 'up_to_date',
         previousSha256: current.sha256,
-        newSha256: null,
+        newSha256: current.sha256,
         modelCount: current.modelIds.length,
         addedModels: [],
-        error: err?.message || String(err),
+        error: null,
+      };
+    } else {
+      let rawPrimaryOrBank = null;
+      if (ep.dubias.primaryUrl) {
+        try {
+          rawPrimaryOrBank = await fetchJson(ep.dubias.primaryUrl, fetchOpts);
+        } catch {}
+      }
+      if (!rawPrimaryOrBank && ep.dubias.bankUrl) {
+        try {
+          rawPrimaryOrBank = await fetchJson(ep.dubias.bankUrl, fetchOpts);
+        } catch {}
+      }
+      const projectedPrimary = projectPrimaryBank(rawPrimaryOrBank, artifact, current.primary);
+      if (!supportsSharedDetector(projectedPrimary, artifact)) {
+        throw new Error('Dubias projected primary bank does not match shared_detector.bin.');
+      }
+
+      fs.mkdirSync(stagingDir, { recursive: true });
+      fs.writeFileSync(path.join(stagingDir, 'shared_detector.bin.gz'), ensureGzipped(detRaw));
+      fs.writeFileSync(path.join(stagingDir, 'primary.json'), JSON.stringify(projectedPrimary));
+      if (tokenizerRaw) {
+        fs.writeFileSync(path.join(stagingDir, 'tokenizer_bank.json.gz'), ensureGzipped(tokenizerRaw));
+      }
+      fs.writeFileSync(
+        path.join(stagingDir, 'meta.json'),
+        JSON.stringify({
+          source: 'dubias',
+          updatedAt: new Date().toISOString(),
+          builtAt: projectedPrimary.built_at,
+          modelCount: projectedPrimary.models.length,
+          detectorSha256: detSha,
+          tokenizerSha256: tokenizerSha,
+          tokenizerClasses: tokenizerJson?.classes?.length ?? null,
+          tokenizerProbes: tokenizerJson?.probes?.length ?? null,
+        }, null, 2),
+      );
+
+      atomicSwapDirectory(targetDir, stagingDir);
+      const addedModels = projectedPrimary.models.map((m) => m.id).filter((id) => !prevSet.has(id));
+      anyUpdated = true;
+      results.dubias = {
+        source: 'dubias',
+        status: !detectorChanged && !tokenizerChanged && !force ? 'up_to_date' : 'updated',
+        previousSha256: current.sha256,
+        newSha256: detSha,
+        modelCount: projectedPrimary.models.length,
+        addedModels,
+        error: null,
       };
     }
+  } catch (err) {
+    try {
+      if (fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {}
+    const hadExisting = fs.existsSync(targetDir);
+    results.dubias = {
+      source: 'dubias',
+      status: hadExisting ? 'rolled_back' : 'failed',
+      previousSha256: current.sha256,
+      newSha256: null,
+      modelCount: current.modelIds.length,
+      addedModels: [],
+      error: err?.message || String(err),
+    };
   }
 
   return {
@@ -1059,19 +649,14 @@ export async function syncBankFiles(options = {}) {
 
 export function resetCachedBankFiles(options = {}) {
   const dataDir = options.dataDir;
-  const sources = Array.isArray(options.sources) && options.sources.length
-    ? options.sources
-    : ['modeldial', 'dubias', 'modeltrace'];
   const root = banksRootDir(dataDir);
   if (root && fs.existsSync(root)) {
-    for (const source of sources) {
-      for (const suffix of ['', '.prev']) {
-        const dir = path.join(root, `${source}${suffix}`);
-        if (fs.existsSync(dir)) {
-          fs.rmSync(dir, { recursive: true, force: true });
-        }
+    for (const suffix of ['', '.prev']) {
+      const dir = path.join(root, `dubias${suffix}`);
+      if (fs.existsSync(dir)) {
+        fs.rmSync(dir, { recursive: true, force: true });
       }
     }
   }
-  return { reset: true, sources };
+  return { reset: true, sources: ['dubias'] };
 }

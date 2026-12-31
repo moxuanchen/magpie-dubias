@@ -500,7 +500,7 @@ function startInMagpie(directory, port, remaining) {
         retryLater();
         return;
       }
-      console.error('ModelDial detector plugin could not start:', error?.message || error);
+      console.error('Dubias detector plugin could not start:', error?.message || error);
     });
 }
 
@@ -543,7 +543,7 @@ if (isDirectMain) {
     autoSyncOnStart: false,
   })
     .then(instance => {
-      console.log(`ModelDial × Dubias × ModelTrace server listening on ${instance.url}/`);
+      console.log(`Magpie Dubias server listening on ${instance.url}/`);
       const shutdown = async () => {
         await instance.stop();
         process.exit(0);

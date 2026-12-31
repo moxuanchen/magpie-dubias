@@ -69,8 +69,8 @@ function createFakeEngines() {
       displayName: 'gpt-6.3-astra',
       family: 'gpt',
       familyName: 'GPT',
-      engines: ['MD', 'DB', 'MT'],
-      engineIds: { modeldial: 'gpt-6.3-astra', dubias: 'gpt-6.3-astra', modeltrace: 'gpt-6.3-astra' },
+      engines: ['DB'],
+      engineIds: { dubias: 'gpt-6.3-astra' },
       mergedGroup: null,
       aliases: [],
     },
@@ -79,8 +79,8 @@ function createFakeEngines() {
       displayName: 'claude-opus-5-5',
       family: 'claude',
       familyName: 'Claude',
-      engines: ['MD', 'DB', 'MT'],
-      engineIds: { modeldial: 'claude-opus-5-5', dubias: 'claude-opus-5-5', modeltrace: 'claude-opus-5-5' },
+      engines: ['DB'],
+      engineIds: { dubias: 'claude-opus-5-5' },
       mergedGroup: null,
       aliases: [],
     },
@@ -94,9 +94,7 @@ function createFakeEngines() {
       rerankReady: true,
       combinedVersion: 'alias-test-v1',
       engines: {
-        modeldial: { name: 'modeldial', source: 'bundled', version: 'v2', modelCount: 89, builtAt: '2026-12-22' },
-        dubias: { name: 'dubias', source: 'bundled', version: 'v2', modelCount: 89, rerankReady: true, builtAt: '2026-12-22' },
-        modeltrace: { name: 'modeltrace', source: 'bundled', version: 'v6', modelCount: 23, builtAt: '2026-12-23' },
+        dubias: { name: 'dubias', source: 'bundled', version: 'shared-detector-v2', modelCount: 89, rerankReady: true, builtAt: '2026-12-22' },
       },
       catalogSummary: { totalUniqueModels: catalog.length, families: ['gpt', 'claude'] },
     }),
@@ -111,32 +109,32 @@ function createFakeEngines() {
         expected: entry ? entry.id : null,
         supported: Boolean(entry),
         engines: entry ? entry.engines : [],
-        engineIds: entry ? entry.engineIds : { modeldial: null, dubias: null, modeltrace: null },
+        engineIds: entry ? entry.engineIds : { dubias: null },
         mergedGroup: null,
         family: entry?.family ?? null,
         isLunaFamily: id.includes('luna'),
       };
     },
     isModelSupported: raw => byId.has(norm(raw)),
-    generateChallenges: async ({ engineMode = 'ensemble', protocol = 'adaptive128' } = {}) => ({
-      challengeSetId: `alias-${protocol}`,
-      engineMode,
-      protocol,
+    generateChallenges: async () => ({
+      challengeSetId: 'alias-multilingual3',
+      engineMode: 'dubias',
+      protocol: 'multilingual3',
       prompts: [
         {
           round: 1,
           id: 'r1',
-          language: 'en',
-          expectedCount: 128,
+          language: 'multi',
+          expectedCount: 300,
           range: [1, 355],
-          minimumNumbers: 80,
-          prompt: 'Output 128 integers between 1 and 355.',
+          minimumNumbers: 165,
+          prompt: 'Output 300 integers between 1 and 355.',
         },
       ],
       followUpPrompt: null,
       instructions: 'Send directly.',
     }),
-    scoreReplies: ({ replies, expectedModel, engineMode = 'ensemble', protocol = 'adaptive128' }) => {
+    scoreReplies: ({ replies, expectedModel }) => {
       const exp = norm(expectedModel);
       const firstText = replies?.[0]?.text || '';
       let verdict = 'match';
@@ -152,8 +150,8 @@ function createFakeEngines() {
         topModel = 'gpt-5.6-luna';
       }
       return {
-        engineMode,
-        protocol,
+        engineMode: 'dubias',
+        protocol: 'multilingual3',
         expected: byId.has(exp) ? exp : null,
         status: verdict,
         reason: verdict === 'luna' ? 'luna_downgrade_detected' : verdict,
@@ -161,18 +159,16 @@ function createFakeEngines() {
         needsFollowUp: false,
         followUpReasons: [],
         followUpPrompt: null,
-        agreementRate: 1,
-        rounds: [{ round: 1, expectedCount: 128, parsedCount: 128, minimumNumbers: 80, accepted: true }],
-        modeldial: { available: true, decision: 'candidates', primary: [topModel], top3: [{ rank: 1, model: topModel, score: 2.0 }] },
+        agreementRate: null,
+        rounds: [{ round: 1, expectedCount: 300, parsedCount: 300, minimumNumbers: 165, accepted: true }],
         dubias: { available: true, decision: 'scored', prediction: topModel, probability: 0.91, top5: [{ rank: 1, model: topModel, probability: 0.91 }] },
-        modeltrace: { available: true, decision: 'accept', prediction: topModel, acceptedModel: topModel, probability: 0.88, top5: [{ rank: 1, model: topModel, probability: 0.88 }] },
         tokenizer: null,
         ensemble: {
           verdict,
           confidence: 'high',
           topModel,
-          enginesRun: ['MD', 'DB', 'MT'],
-          agreementRate: 1,
+          enginesRun: ['DB'],
+          agreementRate: null,
           lunaSuspected: verdict === 'luna',
           summaryZh: `${verdict} · ${topModel}`,
         },
@@ -774,8 +770,8 @@ test('Scanner E2E: auto-sync, baseLabel dedup, in-place overwrite, external rena
       op: 'start',
       provider: 'all',
       models: ['gpt-6.3-astra', 'claude-opus-5-5'],
-      engineMode: 'ensemble',
-      protocol: 'adaptive128',
+      engineMode: 'dubias',
+      protocol: 'multilingual3',
     });
     assert.equal(start1.status, 200);
     const det1 = await waitForRunComplete(op, start1.json.runId);
