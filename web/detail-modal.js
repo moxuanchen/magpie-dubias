@@ -238,7 +238,9 @@ export function createDetailController({ el, statusLabel, describeReason, onReru
       cAcc.append(makePill(r.accepted === false ? '样本不足' : '有效', r.accepted === false ? 'mismatch' : 'match'));
     }
     table.append(thead, tbody);
-    sec.append(table);
+    const wrap = elTag('div', 'detail-table-wrap');
+    wrap.append(table);
+    sec.append(wrap);
     return sec;
   }
 
@@ -293,6 +295,7 @@ export function createDetailController({ el, statusLabel, describeReason, onReru
 
     const body = el('detailContent');
     body.replaceChildren();
+    if (typeof body.scrollTop === 'number') body.scrollTop = 0;
 
     const ens = ev.ensemble || {};
     const banner = elTag('div', 'detail-banner');
@@ -365,6 +368,7 @@ export function createDetailController({ el, statusLabel, describeReason, onReru
 export function createBankController({ el, send, formatTime, showToast, onBanksUpdated }) {
   let busy = false;
   let lastBankData = null;
+  let lastBankSig = '';
 
   function setStatusMessage(text, isError = false) {
     const box = el('bankUpdateStatus');
@@ -373,9 +377,12 @@ export function createBankController({ el, send, formatTime, showToast, onBanksU
     box.dataset.tone = isError ? 'error' : 'info';
   }
 
-  function renderBanks(data) {
+  function renderBanks(data, { force = false } = {}) {
     lastBankData = data;
     if (!data) return;
+    const sig = JSON.stringify(data);
+    if (!force && sig === lastBankSig) return;
+    lastBankSig = sig;
 
     const engs = data.engines || {};
     const totalUnique = data.catalogSummary?.totalUniqueModels;
@@ -453,7 +460,7 @@ export function createBankController({ el, send, formatTime, showToast, onBanksU
     setBusy(true);
     try {
       const data = await send('bankStatus');
-      renderBanks(data);
+      renderBanks(data, { force: true });
       return data;
     } catch (error) {
       setStatusMessage(`读取指纹库状态失败：${error.message}`, true);

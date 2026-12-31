@@ -115,6 +115,12 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  scrollbar-gutter: stable;
+  scroll-padding-top: 84px;
+}
+
+html:has(dialog[open]) {
+  overflow: hidden;
 }
 
 body {
@@ -132,8 +138,8 @@ body {
 .lg-backdrop-canvas {
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   z-index: -1;
   pointer-events: none;
   opacity: 0;
@@ -221,11 +227,13 @@ code {
   margin-inline: auto;
   padding: 14px 20px 36px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
 /* FlClash Surface Cards — structure with fills, no structural borders */
 .card {
+  min-width: 0;
   background: var(--card);
   border: 0;
   border-radius: var(--r-xl);
@@ -233,11 +241,9 @@ code {
   padding: 18px 20px;
 }
 
-/* Glass elevation when liquid glass is active */
+/* Translucent card tint in glass mode; blur stays on floating bars/menus/dialogs for smooth scrolling */
 :root:not([data-liquid-glass="none"]) .card {
-  background: color-mix(in srgb, var(--card) 86%, transparent);
-  -webkit-backdrop-filter: blur(22px) saturate(1.25);
-  backdrop-filter: blur(22px) saturate(1.25);
+  background: color-mix(in srgb, var(--card) 90%, transparent);
   box-shadow:
     var(--shadow-sm),
     inset 0 1px 0 color-mix(in srgb, var(--lg-rim-top) 60%, transparent),
@@ -548,6 +554,7 @@ button.text-button:disabled {
   box-shadow: var(--shadow-menu), 0 0 0 0.5px var(--lg-outer-line);
   max-height: 286px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: grid;
   gap: 2px;
   opacity: 0;
@@ -556,6 +563,10 @@ button.text-button:disabled {
   transition:
     opacity 0.16s ease,
     transform 0.22s var(--ease-out);
+}
+
+.modal-dialog .fl-dropdown-menu {
+  position: absolute;
 }
 
 .fl-dropdown-menu[data-placement="top"] {
@@ -665,10 +676,6 @@ button.text-button:disabled {
     inset 0 1px 0 var(--lg-rim-top),
     inset 0 -0.5px 0 var(--lg-rim-bottom),
     0 0 0 0.5px var(--lg-outer-line);
-}
-
-:root[data-lg-svg="1"] .header-card {
-  backdrop-filter: url(#lg-bar-refract) blur(16px) saturate(1.55);
 }
 
 .header-main {
@@ -871,6 +878,7 @@ button.text-button:disabled {
   isolation: isolate;
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
@@ -1103,6 +1111,7 @@ input[type="checkbox"]:disabled {
  * ============================================================================ */
 .step-block {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-bottom: 14px;
   padding-bottom: 14px;
@@ -1532,6 +1541,7 @@ input[type="checkbox"]:disabled {
   padding: 2px 0;
   max-height: 192px;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .model-grid:empty {
@@ -1671,6 +1681,7 @@ input[type="checkbox"]:disabled {
   border-radius: var(--r-lg);
   background: var(--block);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin-bottom: 14px;
 }
@@ -1738,6 +1749,7 @@ input[type="checkbox"]:disabled {
 
 .ext-models-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -2075,6 +2087,7 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
 /* Borderless Zebra-Pill Table (FlClash record_table.dart) */
 .table-wrap {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   border-radius: var(--r-lg);
   background: var(--card);
 }
@@ -2215,7 +2228,9 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
 .modal-drawer {
   margin: 0 0 0 auto;
   height: 100vh;
+  height: 100dvh;
   max-height: 100vh;
+  max-height: 100dvh;
   width: min(720px, 100vw);
   border-radius: var(--r-xxl) 0 0 var(--r-xxl);
   animation: drawer-in 0.28s var(--ease-out);
@@ -2248,10 +2263,6 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
     var(--shadow-menu),
     inset 0 1px 0 var(--lg-rim-top),
     0 0 0 0.5px var(--lg-outer-line);
-}
-
-:root[data-lg-svg="1"] .modal-dialog {
-  backdrop-filter: url(#lg-menu-refract) blur(22px) saturate(1.6);
 }
 
 .modal-head {
@@ -2292,8 +2303,10 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
 .modal-body {
   padding: 16px 20px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   flex: 1 1 auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   align-content: start;
 }
@@ -2317,10 +2330,12 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
 
 /* Detail Sections & Appearance Controls */
 .detail-section {
+  min-width: 0;
   border-radius: var(--r-lg);
   padding: 13px 14px;
   background: color-mix(in srgb, var(--card) 72%, transparent);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -2545,6 +2560,11 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
 .kv-item-label { font-size: 11.5px; color: var(--on-surface-variant); }
 .kv-item-value { font-size: 12.5px; font-weight: 650; overflow-wrap: anywhere; }
 
+.detail-table-wrap {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
 .mini-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .mini-table th, .mini-table td { padding: 7px 8px; border-bottom: 1px solid var(--hairline); text-align: left; }
 .mini-table th { color: var(--on-surface-variant); font-weight: 650; }
@@ -2590,7 +2610,7 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   align-items: center;
 }
 
-.report-pane { display: grid; gap: 10px; }
+.report-pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 
 .code-preview {
   margin: 0;
@@ -2603,6 +2623,7 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   overflow-wrap: anywhere;
   max-height: 52vh;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .diff-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
@@ -2614,7 +2635,7 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
 /* Confirmation Modals */
 .confirm-highlight { font-size: 14.5px; font-weight: 700; overflow-wrap: anywhere; }
 .warn-box { padding: 10px 12px; border-radius: var(--r-md); background: var(--red-soft); color: var(--red-text); font-size: 13px; font-weight: 600; }
-.confirm-account-list { list-style: none; margin: 0; padding: 8px 12px; max-height: 200px; overflow: auto; border-radius: var(--r-md); background: var(--block); font-size: 13px; }
+.confirm-account-list { list-style: none; margin: 0; padding: 8px 12px; max-height: 200px; overflow: auto; overscroll-behavior: contain; border-radius: var(--r-md); background: var(--block); font-size: 13px; }
 .confirm-account-list li + li { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--hairline); }
 
 .sr-copy-area {

@@ -7,6 +7,7 @@
 const instances = new WeakMap();
 let openInstance = null;
 let globalListenersBound = false;
+let scrollRafId = 0;
 
 function isRealBrowser() {
   return (
@@ -42,6 +43,36 @@ function closeOpenMenu(restoreFocus = false) {
   inst.close(restoreFocus);
 }
 
+function getStickyHeaderBottom(trigger) {
+  if (trigger.closest?.('.header-card')) return 0;
+  const header = document.querySelector?.('.header-card');
+  if (!header || typeof header.getBoundingClientRect !== 'function') return 0;
+  const hRect = header.getBoundingClientRect();
+  return hRect.height > 0 && hRect.bottom > 0 && hRect.top <= 24 ? hRect.bottom : 0;
+}
+
+function isTriggerClippedOut(trigger) {
+  const rect = trigger.getBoundingClientRect();
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  if (rect.width === 0 && rect.height === 0) return true;
+
+  const hostDialog = trigger.closest?.('dialog[open]');
+  if (hostDialog) {
+    const clipEl = trigger.closest?.('.modal-body') || hostDialog;
+    const cRect = clipEl.getBoundingClientRect();
+    return (
+      rect.bottom <= cRect.top + 2 ||
+      rect.top >= cRect.bottom - 2 ||
+      rect.right <= cRect.left + 2 ||
+      rect.left >= cRect.right - 2
+    );
+  }
+
+  const topClip = getStickyHeaderBottom(trigger);
+  return rect.bottom <= topClip + 2 || rect.top >= vh - 2 || rect.right <= 2 || rect.left >= vw - 2;
+}
+
 function bindGlobalListeners() {
   if (globalListenersBound || !isRealBrowser()) return;
   globalListenersBound = true;
@@ -68,14 +99,25 @@ function bindGlobalListeners() {
 
   window.addEventListener('scroll', event => {
     if (!openInstance) return;
-    if (openInstance.menu && event.target && openInstance.menu.contains?.(event.target)) return;
-    const rect = openInstance.trigger.getBoundingClientRect();
-    const vh = window.innerHeight || 720;
-    if (rect.bottom < 0 || rect.top > vh) {
-      closeOpenMenu(false);
-    } else {
-      openInstance.reposition();
-    }
+    const t = event.target;
+    if (openInstance.menu && t && openInstance.menu.contains?.(t)) return;
+    const affectsTrigger =
+      t === window ||
+      t === document ||
+      t === document.documentElement ||
+      t === document.body ||
+      (typeof t?.contains === 'function' && t.contains(openInstance.trigger));
+    if (!affectsTrigger) return;
+    if (scrollRafId) return;
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = 0;
+      if (!openInstance) return;
+      if (isTriggerClippedOut(openInstance.trigger)) {
+        closeOpenMenu(false);
+      } else {
+        openInstance.reposition();
+      }
+    });
   }, { capture: true, passive: true });
 }
 
@@ -106,6 +148,8 @@ function enhanceSelect(select) {
   let closingMenuNode = null;
   let activeIndex = -1;
   let removeTimer = 0;
+  let renderedOptionsSig = '';
+  let renderedValue = '';
 
   function flushClosingMenu() {
     if (removeTimer) {
@@ -119,6 +163,7 @@ function enhanceSelect(select) {
   }
 
   const getOptions = () => [...select.options];
+  const getOptionsSignature = () => getOptions().map(o => `${o.value}\0${o.textContent || ''}\0${o.disabled ? 1 : 0}`).join('\x1f');
 
   function updateTrigger() {
     const opts = getOptions();
@@ -152,14 +197,12 @@ function enhanceSelect(select) {
     }
   }
 
-  function buildMenu() {
-    const list = document.createElement('div');
-    list.className = 'fl-dropdown-menu';
-    list.setAttribute('role', 'listbox');
-    if (ariaLabel) list.setAttribute('aria-label', ariaLabel);
-
+  function populateMenuItems(list) {
     const opts = getOptions();
-    opts.forEach((opt, i) => {
+    renderedOptionsSig = getOptionsSignature();
+    renderedValue = select.value;
+    activeIndex = -1;
+    const nodes = opts.map((opt, i) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'fl-dropdown-item';
@@ -185,9 +228,17 @@ function enhanceSelect(select) {
       btn.addEventListener('click', () => {
         if (!btn.disabled) selectValue(opt.value);
       });
-      list.append(btn);
+      return btn;
     });
+    list.replaceChildren(...nodes);
+  }
 
+  function buildMenu() {
+    const list = document.createElement('div');
+    list.className = 'fl-dropdown-menu';
+    list.setAttribute('role', 'listbox');
+    if (ariaLabel) list.setAttribute('aria-label', ariaLabel);
+    populateMenuItems(list);
     return list;
   }
 
@@ -199,7 +250,7 @@ function enhanceSelect(select) {
 
     const hostDialog = trigger.closest?.('dialog[open]');
     let boundLeft = 8;
-    let boundTop = 8;
+    let boundTop = hostDialog ? 8 : Math.max(8, getStickyHeaderBottom(trigger) + 6);
     let boundRight = vw - 8;
     let boundBottom = vh - 8;
     let offsetLeft = 0;
@@ -314,12 +365,13 @@ function enhanceSelect(select) {
     get menu() { return menu; },
     sync() {
       updateTrigger();
-      if (menu) {
-        const wasOpen = openInstance === api;
-        if (wasOpen) {
-          close(false);
-          open();
-        }
+      if (menu && openInstance === api) {
+        const nextSig = getOptionsSignature();
+        if (nextSig === renderedOptionsSig && select.value === renderedValue) return;
+        const prevScrollTop = menu.scrollTop;
+        populateMenuItems(menu);
+        reposition();
+        menu.scrollTop = prevScrollTop;
       }
     },
     reposition,

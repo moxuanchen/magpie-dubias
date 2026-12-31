@@ -376,6 +376,7 @@ function createAmbientWebGL(canvas) {
   let rafId = 0;
   let active = false;
   let lastDraw = 0;
+  let scrollPauseUntil = 0;
   let colorDirtyUntil = 0;
   let snapTimer = 0;
   const now = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
@@ -391,6 +392,7 @@ function createAmbientWebGL(canvas) {
       gl.viewport(0, 0, w, h);
     }
   };
+  resize();
 
   const readColors = () => {
     if (typeof window === 'undefined' || typeof getComputedStyle !== 'function') return;
@@ -408,7 +410,6 @@ function createAmbientWebGL(canvas) {
 
   const drawFrame = (nowMs) => {
     if (nowMs <= colorDirtyUntil) readColors();
-    resize();
     pointer[0] += (targetPointer[0] - pointer[0]) * 0.08;
     pointer[1] += (targetPointer[1] - pointer[1]) * 0.08;
     const elapsed = (nowMs - startTime) / 1000;
@@ -424,7 +425,7 @@ function createAmbientWebGL(canvas) {
 
   const loop = (nowMs) => {
     if (!active) return;
-    if (nowMs - lastDraw >= 32) {
+    if (nowMs >= scrollPauseUntil && nowMs - lastDraw >= 32) {
       lastDraw = nowMs;
       drawFrame(nowMs);
     }
@@ -478,6 +479,9 @@ function createAmbientWebGL(canvas) {
     setPointer(nx, ny) {
       targetPointer = [Math.max(0, Math.min(1, nx)), Math.max(0, Math.min(1, ny))];
     },
+    notifyScroll() {
+      scrollPauseUntil = now() + 140;
+    },
     resize,
   };
 }
@@ -510,6 +514,8 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
 
   let svgMounted = false;
   let webgl = null;
+  let lastLensLeft = -1;
+  let lastLensWidth = -1;
 
   function applyDomState() {
     if (state.themeMode === 'auto') delete root.dataset.theme;
@@ -548,20 +554,39 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
     if (!tabs || !lens || !lens.style) return;
     if (state.liquidGlass === 'none') {
       lens.classList.remove('is-ready', 'is-animated');
+      lastLensLeft = -1;
+      lastLensWidth = -1;
       return;
     }
     const activeTab = tabs.querySelector('.work-tab[aria-selected="true"]');
     if (!activeTab || typeof activeTab.offsetLeft !== 'number' || !activeTab.offsetWidth) {
       lens.classList.remove('is-ready', 'is-animated');
+      lastLensLeft = -1;
+      lastLensWidth = -1;
+      return;
+    }
+
+    const nextLeft = activeTab.offsetLeft;
+    const nextWidth = activeTab.offsetWidth;
+    if (!animate && lens.classList.contains('is-ready') && nextLeft === lastLensLeft && nextWidth === lastLensWidth) {
       return;
     }
 
     const shouldAnimate = Boolean(animate && lens.classList.contains('is-ready') && !reducedMotionQuery?.matches);
     lens.classList.toggle('is-animated', shouldAnimate);
-    lens.style.width = `${activeTab.offsetWidth}px`;
-    lens.style.transform = `translate3d(${activeTab.offsetLeft}px, 0, 0)`;
+    lens.style.width = `${nextWidth}px`;
+    lens.style.transform = `translate3d(${nextLeft}px, 0, 0)`;
+    lastLensLeft = nextLeft;
+    lastLensWidth = nextWidth;
     if (!lens.classList.contains('is-ready')) {
       lens.classList.add('is-ready');
+    }
+    if (animate && tabs.scrollWidth > tabs.clientWidth && typeof activeTab.scrollIntoView === 'function') {
+      activeTab.scrollIntoView({
+        behavior: reducedMotionQuery?.matches ? 'auto' : 'smooth',
+        block: 'nearest',
+        inline: 'nearest',
+      });
     }
   }
 
@@ -615,6 +640,10 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
         webgl.setPointer(event.clientX / window.innerWidth, event.clientY / window.innerHeight);
       }
       updateInteractiveGlow(event);
+    }, { passive: true });
+
+    window.addEventListener?.('scroll', () => {
+      webgl?.notifyScroll?.();
     }, { passive: true });
 
     window.addEventListener?.('resize', () => {

@@ -314,6 +314,8 @@ let nextAfter = null;
 let loadedPages = 1;
 const selectedRowIds = new Set();
 let detailsError = '';
+let lastTableRenderSig = '';
+let lastBlockedSig = '';
 let previewRev = 0;
 let stateRev = 0;
 let detailsRev = 0;
@@ -1134,85 +1136,121 @@ function renderAccounts() {
   const visible = matches.slice(offset, offset + ACCOUNTS_PER_PAGE);
 
   const grid = el('accountOptions');
-  grid.replaceChildren(...visible.map(acc => {
+  const cardMeta = visible.map(acc => {
     const selectable = isAccountSelectable(acc);
     const checked = isAccountSelected(acc);
     const { manualNote, autoNote: aNote } = getNotes(acc);
     const cleanLabel = displayAccountLabel(acc);
     const fullAlias = getSyncedAlias(acc);
-
-    const card = document.createElement('label');
-    card.className = 'account-card';
-    card.dataset.id = acc.id;
-    card.dataset.selected = String(checked);
-    card.dataset.exhausted = String(Boolean(acc.quotaExhausted));
-    card.dataset.locked = String(!selectable);
-    card.title = [
+    const renderKey = [
+      acc.id,
+      cleanLabel,
+      fullAlias,
+      activeProvider === 'all' ? (acc.providerName || acc.provider || '') : '',
+      acc.kind || '',
+      acc.enabled ? '1' : '0',
+      acc.quotaExhausted ? '1' : '0',
+      manualNote,
+      aNote,
+    ].join('\0');
+    const title = [
       fullAlias || cleanLabel,
       acc.providerName || acc.provider,
       acc.quotaSummary,
       manualNote && `备注: ${manualNote}`,
       aNote && `自动: ${aNote}`,
     ].filter(Boolean).join(' · ');
+    return { acc, selectable, checked, manualNote, aNote, cleanLabel, fullAlias, renderKey, title };
+  });
 
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.value = acc.id;
-    chk.checked = checked;
-    chk.disabled = busy || !selectable;
+  const existingCards = grid.children;
+  const canPatchAccountsInPlace = existingCards.length === cardMeta.length
+    && cardMeta.every((m, i) => existingCards[i]?.dataset?.renderKey === m.renderKey);
 
-    const body = document.createElement('span');
-    body.className = 'account-body';
-
-    const nameRow = document.createElement('span');
-    nameRow.className = 'account-name-row';
-    const name = document.createElement('span');
-    name.className = 'account-name';
-    name.textContent = cleanLabel;
-    if (fullAlias) name.title = fullAlias;
-
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.className = 'note-edit-btn';
-    editBtn.textContent = '✎';
-    editBtn.title = '编辑手动备注';
-    editBtn.setAttribute('aria-label', `编辑 ${cleanLabel} 备注`);
-    editBtn.addEventListener('click', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      openNoteEditor(acc.id, cleanLabel, acc);
+  if (canPatchAccountsInPlace) {
+    cardMeta.forEach((m, i) => {
+      const card = existingCards[i];
+      card.dataset.selected = String(m.checked);
+      card.dataset.exhausted = String(Boolean(m.acc.quotaExhausted));
+      card.dataset.locked = String(!m.selectable);
+      card.title = m.title;
+      const chk = card.querySelector('input[type="checkbox"]');
+      if (chk) {
+        chk.checked = m.checked;
+        chk.disabled = busy || !m.selectable;
+      }
     });
-    nameRow.append(name, editBtn);
+  } else {
+    grid.replaceChildren(...cardMeta.map(({ acc, selectable, checked, manualNote, aNote, cleanLabel, fullAlias, renderKey, title }) => {
+      const card = document.createElement('label');
+      card.className = 'account-card';
+      card.dataset.id = acc.id;
+      card.dataset.renderKey = renderKey;
+      card.dataset.selected = String(checked);
+      card.dataset.exhausted = String(Boolean(acc.quotaExhausted));
+      card.dataset.locked = String(!selectable);
+      card.title = title;
 
-    const badges = document.createElement('span');
-    badges.className = 'account-badges';
-    if (activeProvider === 'all') badges.append(makeTag(acc.providerName || acc.provider, 'provider'));
-    if (acc.kind === 'key') badges.append(makeTag('Key', 'key'));
-    badges.append(makeTag(acc.enabled ? '启用' : '停用', acc.enabled ? 'enabled' : 'disabled'));
-    if (acc.quotaExhausted) badges.append(makeTag('额度已用完', 'exhausted'));
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.value = acc.id;
+      chk.checked = checked;
+      chk.disabled = busy || !selectable;
 
-    body.append(nameRow, badges);
-    if (manualNote || aNote) {
-      const noteWrap = document.createElement('span');
-      noteWrap.className = 'account-badges';
-      if (manualNote) {
-        const np = document.createElement('span');
-        np.className = 'note-pill note-pill-manual';
-        np.textContent = manualNote;
-        noteWrap.append(np);
+      const body = document.createElement('span');
+      body.className = 'account-body';
+
+      const nameRow = document.createElement('span');
+      nameRow.className = 'account-name-row';
+      const name = document.createElement('span');
+      name.className = 'account-name';
+      name.textContent = cleanLabel;
+      if (fullAlias) name.title = fullAlias;
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'note-edit-btn';
+      editBtn.textContent = '✎';
+      editBtn.title = '编辑手动备注';
+      editBtn.setAttribute('aria-label', `编辑 ${cleanLabel} 备注`);
+      editBtn.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const live = accountOptions.find(a => a.id === acc.id) || acc;
+        openNoteEditor(acc.id, displayAccountLabel(live), live);
+      });
+      nameRow.append(name, editBtn);
+
+      const badges = document.createElement('span');
+      badges.className = 'account-badges';
+      if (activeProvider === 'all') badges.append(makeTag(acc.providerName || acc.provider, 'provider'));
+      if (acc.kind === 'key') badges.append(makeTag('Key', 'key'));
+      badges.append(makeTag(acc.enabled ? '启用' : '停用', acc.enabled ? 'enabled' : 'disabled'));
+      if (acc.quotaExhausted) badges.append(makeTag('额度已用完', 'exhausted'));
+
+      body.append(nameRow, badges);
+      if (manualNote || aNote) {
+        const noteWrap = document.createElement('span');
+        noteWrap.className = 'account-badges';
+        if (manualNote) {
+          const np = document.createElement('span');
+          np.className = 'note-pill note-pill-manual';
+          np.textContent = manualNote;
+          noteWrap.append(np);
+        }
+        if (aNote) {
+          const ap = document.createElement('span');
+          ap.className = 'note-pill note-pill-auto';
+          ap.textContent = aNote;
+          noteWrap.append(ap);
+        }
+        body.append(noteWrap);
       }
-      if (aNote) {
-        const ap = document.createElement('span');
-        ap.className = 'note-pill note-pill-auto';
-        ap.textContent = aNote;
-        noteWrap.append(ap);
-      }
-      body.append(noteWrap);
-    }
 
-    card.append(chk, body);
-    return card;
-  }));
+      card.append(chk, body);
+      return card;
+    }));
+  }
 
   const selectableAll = accountOptions.filter(isAccountSelectable);
   const selectableMatches = matches.filter(isAccountSelectable);
@@ -1318,31 +1356,58 @@ function renderModels() {
   const shownM = visibleModels();
   const allMode = chosenModels === null;
   const grid = el('modelOptions');
-  grid.replaceChildren(...shownM.map(m => {
-    const checked = isModelChecked(m);
-    const label = document.createElement('label');
-    label.className = 'model-item';
-    label.dataset.selected = String(checked);
-    if (m.supported === false) label.dataset.unsupported = 'true';
-    label.title = [
-      m.id,
-      m.accountCount ? `${m.accountCount} 个账号` : '',
-      formatEngineTooltip(m.engines),
-    ].filter(Boolean).join(' · ');
+  const existingModels = grid.children;
+  const canPatchModelsInPlace = existingModels.length === shownM.length
+    && shownM.every((m, i) => existingModels[i]?.dataset?.modelId === m.id);
 
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.value = m.id;
-    chk.checked = checked;
-    chk.disabled = busy;
+  if (canPatchModelsInPlace) {
+    shownM.forEach((m, i) => {
+      const label = existingModels[i];
+      const checked = isModelChecked(m);
+      label.dataset.selected = String(checked);
+      if (m.supported === false) label.dataset.unsupported = 'true';
+      else delete label.dataset.unsupported;
+      label.title = [
+        m.id,
+        m.accountCount ? `${m.accountCount} 个账号` : '',
+        formatEngineTooltip(m.engines),
+      ].filter(Boolean).join(' · ');
+      const chk = label.querySelector('input[type="checkbox"]');
+      if (chk) {
+        chk.checked = checked;
+        chk.disabled = busy;
+      }
+    });
+  } else {
+    const prevScrollTop = typeof grid.scrollTop === 'number' ? grid.scrollTop : null;
+    grid.replaceChildren(...shownM.map(m => {
+      const checked = isModelChecked(m);
+      const label = document.createElement('label');
+      label.className = 'model-item';
+      label.dataset.modelId = m.id;
+      label.dataset.selected = String(checked);
+      if (m.supported === false) label.dataset.unsupported = 'true';
+      label.title = [
+        m.id,
+        m.accountCount ? `${m.accountCount} 个账号` : '',
+        formatEngineTooltip(m.engines),
+      ].filter(Boolean).join(' · ');
 
-    const idSpan = document.createElement('span');
-    idSpan.className = 'model-id mono';
-    idSpan.textContent = m.id;
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.value = m.id;
+      chk.checked = checked;
+      chk.disabled = busy;
 
-    label.append(chk, idSpan);
-    return label;
-  }));
+      const idSpan = document.createElement('span');
+      idSpan.className = 'model-id mono';
+      idSpan.textContent = m.id;
+
+      label.append(chk, idSpan);
+      return label;
+    }));
+    if (prevScrollTop !== null) grid.scrollTop = prevScrollTop;
+  }
 
   const hasModelKw = el('modelQuery').value.length > 0;
   el('modelSearchWrap').hidden = modelOptions.length <= 12 && !hasModelKw;
@@ -1380,8 +1445,17 @@ function collapseModelsIfAllSupported() {
   return false;
 }
 
-el('modelQuery').addEventListener('input', () => renderModels());
-el('clearModelQuery').addEventListener('click', () => { el('modelQuery').value = ''; renderModels(); });
+el('modelQuery').addEventListener('input', () => {
+  const grid = el('modelOptions');
+  if (typeof grid.scrollTop === 'number') grid.scrollTop = 0;
+  renderModels();
+});
+el('clearModelQuery').addEventListener('click', () => {
+  el('modelQuery').value = '';
+  const grid = el('modelOptions');
+  if (typeof grid.scrollTop === 'number') grid.scrollTop = 0;
+  renderModels();
+});
 el('modelOptions').addEventListener('change', event => {
   const chk = event.target;
   if (chk.type !== 'checkbox') return;
@@ -1711,32 +1785,51 @@ function renderExternalModels() {
   const grid = el('extModelGrid');
   const kw = el('extModelSearch').value.trim().toLowerCase();
   const filtered = probedExternalModels.filter(m => !kw || String(m.id || '').toLowerCase().includes(kw));
-  grid.replaceChildren(...filtered.map(m => {
-    const checked = chosenExternalModels.has(m.id);
-    const label = document.createElement('label');
-    label.className = 'model-item';
-    label.dataset.selected = String(checked);
-    if (m.supported === false) label.dataset.unsupported = 'true';
-    label.title = `${m.id} · ${formatEngineTooltip(m.engines)}`;
+  const existing = grid.children;
+  const canPatchInPlace = existing.length === filtered.length
+    && filtered.every((m, i) => existing[i]?.dataset?.modelId === m.id);
 
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.value = m.id;
-    chk.checked = checked;
-    chk.addEventListener('change', () => {
-      if (chk.checked) chosenExternalModels.add(m.id);
-      else chosenExternalModels.delete(m.id);
-      label.dataset.selected = String(chk.checked);
-      el('extClearModelsBtn').disabled = chosenExternalModels.size === 0;
+  if (canPatchInPlace) {
+    filtered.forEach((m, i) => {
+      const label = existing[i];
+      const checked = chosenExternalModels.has(m.id);
+      label.dataset.selected = String(checked);
+      if (m.supported === false) label.dataset.unsupported = 'true';
+      else delete label.dataset.unsupported;
+      const chk = label.querySelector('input[type="checkbox"]');
+      if (chk) chk.checked = checked;
     });
+  } else {
+    const prevScrollTop = typeof grid.scrollTop === 'number' ? grid.scrollTop : null;
+    grid.replaceChildren(...filtered.map(m => {
+      const checked = chosenExternalModels.has(m.id);
+      const label = document.createElement('label');
+      label.className = 'model-item';
+      label.dataset.modelId = m.id;
+      label.dataset.selected = String(checked);
+      if (m.supported === false) label.dataset.unsupported = 'true';
+      label.title = `${m.id} · ${formatEngineTooltip(m.engines)}`;
 
-    const idSpan = document.createElement('span');
-    idSpan.className = 'model-id mono';
-    idSpan.textContent = m.id;
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.value = m.id;
+      chk.checked = checked;
+      chk.addEventListener('change', () => {
+        if (chk.checked) chosenExternalModels.add(m.id);
+        else chosenExternalModels.delete(m.id);
+        label.dataset.selected = String(chk.checked);
+        el('extClearModelsBtn').disabled = chosenExternalModels.size === 0;
+      });
 
-    label.append(chk, idSpan);
-    return label;
-  }));
+      const idSpan = document.createElement('span');
+      idSpan.className = 'model-id mono';
+      idSpan.textContent = m.id;
+
+      label.append(chk, idSpan);
+      return label;
+    }));
+    if (prevScrollTop !== null) grid.scrollTop = prevScrollTop;
+  }
   el('extSelectSupportedBtn').disabled = !probedExternalModels.some(m => m.supported);
   el('extClearModelsBtn').disabled = chosenExternalModels.size === 0;
 }
@@ -2210,15 +2303,63 @@ function summarizePrimaryCandidate(row) {
   return { model: model || '—', probText, tags };
 }
 
+function buildTableRenderSig(hasRun) {
+  const head = [
+    selectedRunId,
+    hasRun ? '1' : '0',
+    shownRun?.status || '',
+    detailsError,
+    busy ? '1' : '0',
+    appState?.active || '',
+    appState?.manage ? '1' : '0',
+    shownRows.length,
+  ].join('|');
+  if (!shownRows.length) return head;
+  const rowsSig = shownRows.map(row => {
+    const { manualNote, autoNote: aNote } = getNotes(row);
+    const cand = summarizePrimaryCandidate(row);
+    return [
+      row.id,
+      selectedRowIds.has(row.id) ? '1' : '0',
+      displayAccountLabel(row),
+      getSyncedAlias(row),
+      row.source || '',
+      row.provider || '',
+      row.blocked ? '1' : '0',
+      manualNote,
+      aNote,
+      row.expected || row.model || '',
+      row.responseModel || '',
+      row.modelNameMismatch ? '1' : '0',
+      row.displayStatus || '',
+      row.status || '',
+      row.reason || '',
+      row.summaryZh || '',
+      cand.model,
+      cand.probText,
+      cand.tags.join(','),
+    ].join('\0');
+  }).join('\x1f');
+  return `${head}#${rowsSig}`;
+}
+
 function renderTable() {
+  const tableRegion = el('tableRegion');
   const tbody = el('resultRows');
-  tbody.replaceChildren();
   const hasRun = Boolean(selectedRunId && shownRun);
-  const thead = el('tableRegion').querySelector('thead');
+  const sig = buildTableRenderSig(hasRun);
+  if (sig === lastTableRenderSig && tbody.children.length > 0) {
+    updateButtons();
+    return;
+  }
+  lastTableRenderSig = sig;
+  const prevScrollLeft = typeof tableRegion.scrollLeft === 'number' ? tableRegion.scrollLeft : null;
+  tbody.replaceChildren();
+  const thead = tableRegion.querySelector('thead');
 
   if (!shownRows.length) {
     if (thead) thead.hidden = !hasRun;
-    el('tableRegion').dataset.empty = String(!hasRun);
+    tableRegion.dataset.empty = String(!hasRun);
     const td = tbody.insertRow().insertCell();
     td.colSpan = 6;
     td.className = 'empty-table-cell';
@@ -2232,11 +2373,12 @@ function renderTable() {
   }
 
   if (thead) thead.hidden = false;
-  el('tableRegion').dataset.empty = 'false';
+  tableRegion.dataset.empty = 'false';
 
   for (const row of shownRows) {
     const tr = tbody.insertRow();
     const checked = selectedRowIds.has(row.id);
+    tr.dataset.rowId = row.id;
     tr.dataset.selected = String(checked);
 
     const cleanLabel = displayAccountLabel(row);
@@ -2254,6 +2396,7 @@ function renderTable() {
         if (chk.checked) selectedRowIds.add(row.id);
         else selectedRowIds.delete(row.id);
         tr.dataset.selected = String(chk.checked);
+        lastTableRenderSig = buildTableRenderSig(Boolean(selectedRunId && shownRun));
         updateButtons();
       });
       cCheck.append(chk);
@@ -2373,6 +2516,7 @@ function renderTable() {
     cOps.append(ops);
   }
 
+  if (prevScrollLeft !== null) tableRegion.scrollLeft = prevScrollLeft;
   el('tableCountHint').textContent = `已加载 ${shownRows.length} 条`;
   el('tableFooter').hidden = false;
   updateButtons();
@@ -2533,6 +2677,9 @@ function renderBlockedList() {
   mini.hidden = blocked.length === 0;
 
   const list = el('blockedList');
+  const sig = `${busy ? 1 : 0}|${appState?.manage ? 1 : 0}|` + blocked.map(e => `${e.accountId}\0${e.provider || ''}\0${e.baseLabel || e.label || ''}\0${e.at || ''}`).join('\x1f');
+  if (sig === lastBlockedSig) return;
+  lastBlockedSig = sig;
   list.replaceChildren(...blocked.map(entry => {
     const li = document.createElement('li');
     const info = document.createElement('div');
@@ -2792,7 +2939,21 @@ el('selectAllRows').addEventListener('change', () => {
     if (check) selectedRowIds.add(r.id);
     else selectedRowIds.delete(r.id);
   }
-  renderTable();
+  const tbody = el('resultRows');
+  if (tbody.children.length === shownRows.length) {
+    for (const tr of tbody.children) {
+      const rowId = tr.dataset?.rowId;
+      if (!rowId) continue;
+      const isSelected = selectedRowIds.has(rowId);
+      tr.dataset.selected = String(isSelected);
+      const chk = tr.querySelector('input[type="checkbox"]');
+      if (chk) chk.checked = isSelected;
+    }
+    lastTableRenderSig = buildTableRenderSig(Boolean(selectedRunId && shownRun));
+    updateButtons();
+  } else {
+    renderTable();
+  }
 });
 
 el('loadMoreBtn').addEventListener('click', () => {

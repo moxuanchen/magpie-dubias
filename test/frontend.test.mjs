@@ -500,6 +500,21 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
   assert.equal(/\.fl-dropdown-menu[\s\S]{0,600}(?<![a-z-])filter:\s*blur\(/m.test(styleCss), false, 'Dropdown menu must not combine filter: blur() with backdrop-filter');
   assert.equal(styleCss.includes('translateY(-0.5px)'), false, 'chip-btn must not use subpixel translateY(-0.5px) that clobbers :active transform');
   assert.equal(styleCss.includes('1.163'), false, 'Over-bouncy 1.163 spring overshoot must be replaced with calm damped spring');
+
+  // 9. Page scrolling & sliding logic regression checks
+  assert.match(styleCss, /html\s*\{[\s\S]*?scrollbar-gutter:\s*stable;/, 'html must reserve scrollbar-gutter: stable to prevent horizontal jump on tab switch / modal open');
+  assert.match(styleCss, /html\s*\{[\s\S]*?scroll-padding-top:\s*84px;/, 'html must set scroll-padding-top so sticky header never occludes focused elements');
+  assert.match(styleCss, /html:has\(dialog\[open\]\)\s*\{\s*overflow:\s*hidden;\s*\}/, 'Open modal dialog must lock background viewport scroll');
+  assert.match(styleCss, /\.app-shell\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\);/, '.app-shell grid must constrain column track to minmax(0, 1fr) so wide tables do not blow out viewport width');
+  assert.match(styleCss, /\.modal-body\s*\{[\s\S]*?overscroll-behavior:\s*contain;[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\);/, '.modal-body must isolate overscroll and constrain grid width');
+  assert.match(styleCss, /\.model-grid\s*\{[\s\S]*?overscroll-behavior:\s*contain;/, '.model-grid must isolate overscroll so inner list scroll does not yank page');
+  assert.match(styleCss, /\.fl-dropdown-menu\s*\{[\s\S]*?overscroll-behavior:\s*contain;/, '.fl-dropdown-menu must isolate overscroll so scrolling a menu does not trigger window scroll close');
+  assert.match(styleCss, /\.modal-dialog\s+\.fl-dropdown-menu\s*\{\s*position:\s*absolute;\s*\}/, 'Dropdown menu inside <dialog> must use position: absolute so positioning stays exact in glass=none mode');
+  assert.match(styleCss, /\.table-wrap\s*\{[\s\S]*?overscroll-behavior-x:\s*contain;/, '.table-wrap must contain horizontal overscroll');
+  assert.match(styleCss, /\.work-tabs\s*\{[\s\S]*?overscroll-behavior-x:\s*contain;/, '.work-tabs must contain horizontal overscroll');
+  assert.equal(/:root\[data-lg-svg="1"\]\s+\.header-card\b/.test(styleCss), false, 'Sticky header must not apply SVG displacement backdrop-filter during page scroll');
+  assert.equal(/:root\[data-lg-svg="1"\]\s+\.modal-dialog\b/.test(styleCss), false, 'Scrollable modal dialog must not apply SVG displacement backdrop-filter');
+  assert.equal(/:root:not\(\[data-liquid-glass="none"\]\)\s+\.card\s*\{[^}]*backdrop-filter/s.test(styleCss), false, 'Full-page scrolling .card surfaces must not stack heavy backdrop-filter blur');
 });
 
 async function waitUntil(predicate, timeoutMs = 4000, stepMs = 15) {
@@ -768,16 +783,43 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
     assert.equal(byId('startScanBtn').disabled, true);
 
     // 5. Manually picking 1 supported model after 取消全选 works cleanly & unchecking it returns to 0
-    const firstSupportedChk = byId('modelOptions').children
-      .find(lbl => lbl.dataset.unsupported !== 'true')
-      .querySelector('input');
+    // In-place scroll & DOM preservation: toggling a model checkbox must preserve label identity & scrollTop
+    byId('modelOptions').scrollTop = 96;
+    const firstSupportedLabel = byId('modelOptions').children.find(lbl => lbl.dataset.unsupported !== 'true');
+    const firstSupportedChk = firstSupportedLabel.querySelector('input');
     firstSupportedChk.checked = true;
     firstSupportedChk.dispatchEvent({ type: 'change', bubbles: true });
+    assert.equal(
+      byId('modelOptions').children.find(lbl => lbl.dataset.modelId === firstSupportedLabel.dataset.modelId),
+      firstSupportedLabel,
+      'Toggling model checkbox must patch label in-place without recreating DOM node',
+    );
+    assert.equal(byId('modelOptions').scrollTop, 96, 'Toggling model checkbox must preserve #modelOptions scrollTop');
     await waitUntil(() => byId('startScanBtn').disabled === false);
+    assert.equal(
+      byId('modelOptions').children.find(lbl => lbl.dataset.modelId === firstSupportedLabel.dataset.modelId),
+      firstSupportedLabel,
+      'loadPreview completion must preserve #modelOptions DOM identity & scrollTop',
+    );
+    assert.equal(byId('modelOptions').scrollTop, 96, 'loadPreview refresh must preserve #modelOptions scrollTop');
     assert.equal(getModelCheckboxes().filter(c => c.checked).length, 1);
     assert.equal(byId('modelSummary').textContent, '已选 1 个');
     assert.equal(byId('clearModelSelection').disabled, false);
     assert.equal(byId('selectFilteredModels').disabled, false);
+
+    // Account checkbox toggle must also preserve card DOM identity (prevents focus loss & scroll anchor jump)
+    const firstAccountCard = byId('accountOptions').children[0];
+    const firstAccountChk = firstAccountCard.querySelector('input');
+    firstAccountChk.checked = false;
+    firstAccountChk.dispatchEvent({ type: 'change', bubbles: true });
+    assert.equal(
+      byId('accountOptions').children[0],
+      firstAccountCard,
+      'Toggling account checkbox must patch card in-place without destroying focused input',
+    );
+    firstAccountChk.checked = true;
+    firstAccountChk.dispatchEvent({ type: 'change', bubbles: true });
+    await waitUntil(() => byId('startScanBtn').disabled === false);
 
     // Uncheck the single model manually -> cleanly returns to 0 selected & disabled start button
     const soleChecked = getModelCheckboxes().find(c => c.checked);
@@ -888,6 +930,18 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
     rowChk.checked = false;
     rowChk.dispatchEvent({ type: 'change', bubbles: true });
     assert.equal(byId('bulkActionsBar').hidden, true, 'Bulk actions bar hides again when all rows unchecked');
+
+    // Select-all rows must update <tr> in-place without destroying rows or resetting #tableRegion.scrollLeft
+    byId('tableRegion').scrollLeft = 140;
+    const firstRowBefore = byId('resultRows').children[0];
+    byId('selectAllRows').checked = true;
+    byId('selectAllRows').dispatchEvent({ type: 'change', bubbles: true });
+    assert.equal(byId('resultRows').children[0], firstRowBefore, 'Toggling #selectAllRows must update rows in-place');
+    assert.equal(byId('tableRegion').scrollLeft, 140, 'Toggling #selectAllRows must preserve horizontal scrollLeft');
+    assert.equal(byId('bulkActionsBar').hidden, false);
+    byId('selectAllRows').checked = false;
+    byId('selectAllRows').dispatchEvent({ type: 'change', bubbles: true });
+    assert.equal(byId('bulkActionsBar').hidden, true);
   } finally {
     disposed = true;
     if (globalThis.document) globalThis.document.hidden = true;

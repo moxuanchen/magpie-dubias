@@ -357,7 +357,14 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
       cachedFull = null;
       populateBaselineOptions(runId, historyList);
       setDialogTab(initialTab);
-      el('reportDialog').showModal();
+      const dlg = el('reportDialog');
+      const modalBody = dlg.querySelector?.('.modal-body');
+      if (modalBody && typeof modalBody.scrollTop === 'number') modalBody.scrollTop = 0;
+      for (const id of ['reportMarkdownPre', 'reportTextPre']) {
+        const pre = el(id);
+        if (pre && typeof pre.scrollTop === 'number') pre.scrollTop = 0;
+      }
+      dlg.showModal();
       await renderPreviewData();
     },
   };
