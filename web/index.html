@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="modeldial-page" content="__PAGE_KEY__">
   <title>Dubias 模型指纹批检</title>
+  <link rel="stylesheet" href="palette.css">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
+  <canvas id="lgBackdropCanvas" class="lg-backdrop-canvas" aria-hidden="true"></canvas>
   <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
 
   <main class="app-shell">
@@ -25,22 +27,22 @@
         </div>
 
         <div class="header-tools" role="group" aria-label="工具与设置">
-          <button id="openScheduleBtn" class="chip-btn" type="button" aria-haspopup="dialog">
+          <button id="openScheduleBtn" class="chip-btn lg-interactive" type="button" aria-haspopup="dialog">
             <span class="chip-dot" id="scheduleDot" data-status="off" aria-hidden="true"></span>
             <span>定时巡检</span>
           </button>
-          <button id="openBanksBtn" class="chip-btn" type="button" aria-haspopup="dialog">
+          <button id="openBanksBtn" class="chip-btn lg-interactive" type="button" aria-haspopup="dialog">
             <span class="chip-dot" id="bankStatusDot" aria-hidden="true"></span>
             <span id="bankBtnLabel">指纹库</span>
           </button>
-          <button id="openSettingsBtn" class="chip-btn" type="button" aria-haspopup="dialog">
+          <button id="openSettingsBtn" class="chip-btn lg-interactive" type="button" aria-haspopup="dialog">
             <span>设置</span>
             <span id="blockedMiniCount" class="mini-count mono" hidden>0</span>
           </button>
-          <button id="themeToggle" class="chip-btn" type="button" aria-label="切换主题">
+          <button id="themeToggle" class="chip-btn lg-interactive" type="button" aria-label="切换主题">
             <span id="themeLabel">自动</span>
           </button>
-          <button id="refreshScopeBtn" class="chip-btn icon-only-btn" type="button" title="刷新账号与结果" aria-label="刷新账号与结果">↻</button>
+          <button id="refreshScopeBtn" class="chip-btn icon-only-btn lg-interactive" type="button" title="刷新账号与结果" aria-label="刷新账号与结果">↻</button>
         </div>
       </div>
 
@@ -50,8 +52,9 @@
       </div>
     </header>
 
-    <!-- Compact 3-Mode Workbench Switcher -->
+    <!-- Compact 3-Mode Workbench Switcher (FlClash Floating Dock + Sliding Lens) -->
     <nav class="work-tabs" id="workTabs" role="tablist" aria-label="检测模式">
+      <span id="workTabsLens" class="work-tabs-lens" aria-hidden="true"></span>
       <button type="button" role="tab" class="work-tab" id="tabBtnMagpie" data-worktab="magpie" aria-selected="true" aria-controls="panelMagpie">Magpie 账号批检</button>
       <button type="button" role="tab" class="work-tab" id="tabBtnExternal" data-worktab="external" aria-selected="false" aria-controls="panelExternal">外部中转站</button>
       <button type="button" role="tab" class="work-tab" id="tabBtnManual" data-worktab="manual" aria-selected="false" aria-controls="panelManual">手动盲测（免 Key）</button>
@@ -201,7 +204,7 @@
             <input id="extApiKey" class="mono" type="password" placeholder="sk-...（留空沿用已存密钥）" autocomplete="new-password" spellcheck="false">
           </label>
           <div class="ext-key-options">
-            <label class="inline-check">
+            <label class="inline-check fl-switch">
               <input id="extSaveKey" type="checkbox">
               <span>本地保存 Key</span>
             </label>
@@ -249,7 +252,7 @@
         <div class="scope-footer">
           <div class="inline-btn-group">
             <span class="tag-soft mono">Dubias · 3 轮</span>
-            <label class="inline-check">
+            <label class="inline-check fl-switch">
               <input id="extTokenizerProbe" type="checkbox">
               <span>分词探针</span>
             </label>
@@ -448,6 +451,54 @@
     </div>
     <div class="modal-body">
       <section class="detail-section">
+        <h3>外观与液态玻璃</h3>
+        <div class="appearance-grid">
+          <div class="appearance-row">
+            <span class="appearance-label">液态玻璃</span>
+            <div id="liquidGlassModes" class="segmented" role="radiogroup" aria-label="液态玻璃模式">
+              <button type="button" role="radio" data-glass="none" aria-checked="false">关闭</button>
+              <button type="button" role="radio" data-glass="standard" aria-checked="false">标准</button>
+              <button type="button" role="radio" data-glass="ultra" aria-checked="true">极致</button>
+            </div>
+          </div>
+          <div class="appearance-row">
+            <span class="appearance-label">主题明暗</span>
+            <div id="themeModeGroup" class="segmented" role="radiogroup" aria-label="主题明暗">
+              <button type="button" role="radio" data-theme-mode="auto" aria-checked="true">自动</button>
+              <button type="button" role="radio" data-theme-mode="light" aria-checked="false">浅色</button>
+              <button type="button" role="radio" data-theme-mode="dark" aria-checked="false">深色</button>
+            </div>
+          </div>
+          <div class="appearance-row">
+            <span class="appearance-label">主题主色</span>
+            <div id="accentSwatches" class="swatch-row" role="radiogroup" aria-label="主题主色">
+              <button type="button" role="radio" class="swatch-btn" data-accent="blue" aria-checked="true" aria-label="蓝色" title="Blue"></button>
+              <button type="button" role="radio" class="swatch-btn" data-accent="vermilion" aria-checked="false" aria-label="朱红" title="Vermilion"></button>
+              <button type="button" role="radio" class="swatch-btn" data-accent="purple" aria-checked="false" aria-label="紫色" title="Purple"></button>
+              <button type="button" role="radio" class="swatch-btn" data-accent="pink" aria-checked="false" aria-label="粉红" title="Pink"></button>
+              <button type="button" role="radio" class="swatch-btn" data-accent="orange" aria-checked="false" aria-label="橙色" title="Orange"></button>
+              <button type="button" role="radio" class="swatch-btn" data-accent="yellow" aria-checked="false" aria-label="黄色" title="Yellow"></button>
+              <button type="button" role="radio" class="swatch-btn" data-accent="green" aria-checked="false" aria-label="绿色" title="Green"></button>
+              <button type="button" role="radio" class="swatch-btn" data-accent="graphite" aria-checked="false" aria-label="石墨" title="Graphite"></button>
+            </div>
+          </div>
+          <div class="appearance-row">
+            <span class="appearance-label">色彩风格</span>
+            <div id="colorStyleGroup" class="segmented" role="radiogroup" aria-label="色彩风格">
+              <button type="button" role="radio" data-color-style="vivid" aria-checked="true">鲜明</button>
+              <button type="button" role="radio" data-color-style="tinted" aria-checked="false">轻染</button>
+              <button type="button" role="radio" data-color-style="soft" aria-checked="false">柔和</button>
+              <button type="button" role="radio" data-color-style="monochrome" aria-checked="false">单色</button>
+            </div>
+          </div>
+          <label class="inline-check fl-switch">
+            <input id="pureBlackToggle" type="checkbox">
+            <span>纯黑深色模式（OLED）</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="detail-section">
         <h3>检测策略</h3>
         <div class="settings-grid">
           <label class="field">
@@ -461,19 +512,19 @@
         </div>
 
         <div class="toggle-list">
-          <label class="inline-check">
+          <label class="inline-check fl-switch">
             <input id="skipExhausted" type="checkbox" checked>
             <span>自动跳过额度已用完账号（默认开启）</span>
           </label>
-          <label class="inline-check">
+          <label class="inline-check fl-switch">
             <input id="skipRateLimited" type="checkbox" checked>
             <span>遇 429 限流立即跳过当前项（默认开启）</span>
           </label>
-          <label class="inline-check">
+          <label class="inline-check fl-switch">
             <input id="autoNote" type="checkbox" checked>
             <span>检测后自动更新账号备注（不覆盖手动备注）</span>
           </label>
-          <label class="inline-check">
+          <label class="inline-check fl-switch">
             <input id="syncMagpieAlias" type="checkbox" checked>
             <span>同步状态到 Magpie 账号卡片（别名[状态] / 邮箱[状态]）</span>
           </label>
@@ -481,11 +532,11 @@
             <span id="magpieAliasStatus" class="status-badge magpie-alias-status" data-status="pending">正在检测 Magpie CLI…</span>
             <button id="clearMagpieAliasesBtn" class="compact-btn danger" type="button" disabled>还原 Magpie 原别名</button>
           </div>
-          <label class="inline-check">
+          <label class="inline-check fl-switch">
             <input id="tokenizerProbe" type="checkbox">
             <span>附加 Dubias Tokenizer 分词器探针</span>
           </label>
-          <label class="inline-check">
+          <label class="inline-check fl-switch">
             <input id="includeExhausted" type="checkbox">
             <span>允许手动勾选额度已用完账号</span>
           </label>
@@ -562,7 +613,7 @@
           <span id="bankPendingBadge" class="pill" data-status="running" hidden>批次结束后热切换</span>
         </div>
         <div class="sync-config-row">
-          <label class="inline-check strong-check">
+          <label class="inline-check strong-check fl-switch">
             <input id="bankSyncEnabled" type="checkbox" checked>
             <span>后台定时自动同步</span>
           </label>
@@ -637,7 +688,7 @@
       <button type="button" role="tab" class="modal-tab" data-tab="text" aria-selected="false">纯文本</button>
       <button type="button" role="tab" class="modal-tab" data-tab="diff" aria-selected="false">批次对比</button>
       <div class="modal-tab-tools">
-        <label class="inline-check">
+        <label class="inline-check fl-switch">
           <input id="reportMaskAccounts" type="checkbox">
           <span>账号脱敏</span>
         </label>

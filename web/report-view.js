@@ -1,3 +1,5 @@
+import { syncDropdown } from './fl-dropdown.js';
+
 export function createToastManager(regionEl) {
   return function showToast(message, tone = 'info', durationMs = 2800) {
     if (!regionEl || !message) return;
@@ -289,6 +291,7 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
       select.append(new Option(batchLabel(r), r.id));
     }
     if (candidates.some(r => r.id === prevVal)) select.value = prevVal;
+    syncDropdown(select);
   }
 
   async function copyFormat(runId, format, label) {

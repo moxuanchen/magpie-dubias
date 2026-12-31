@@ -94,10 +94,13 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
 
     // 3. All static web assets served with correct Content-Type
     for (const [assetPath, expectedMime] of [
+      ['/palette.css', /text\/css/i],
       ['/style.css', /text\/css/i],
       ['/app.js', /javascript/i],
       ['/report-view.js', /javascript/i],
       ['/detail-modal.js', /javascript/i],
+      ['/liquid-glass.js', /javascript/i],
+      ['/fl-dropdown.js', /javascript/i],
     ]) {
       const r = await fetch(`${inst.url}${assetPath}`);
       assert.equal(r.status, 200, `${assetPath} should return 200`);
@@ -274,19 +277,25 @@ test('Static Security Audit: zero XSS sinks, zero external CDNs, zero inline han
     }
   }
 
-  // 2. Zero external CDN URLs, inline style="", or inline event handlers in web/index.html & web/style.css
+  // 2. Zero external CDN URLs, inline style="", or inline event handlers in web/index.html, web/palette.css & web/style.css
   const indexHtml = readFileSync(join(webDir, 'index.html'), 'utf8');
   const styleCss = readFileSync(join(webDir, 'style.css'), 'utf8');
+  const paletteCss = readFileSync(join(webDir, 'palette.css'), 'utf8');
   const openBraces = (styleCss.match(/\{/g) || []).length;
   const closeBraces = (styleCss.match(/\}/g) || []).length;
   assert.equal(openBraces, closeBraces, `web/style.css braces must be balanced (${openBraces} vs ${closeBraces})`);
+  const palOpen = (paletteCss.match(/\{/g) || []).length;
+  const palClose = (paletteCss.match(/\}/g) || []).length;
+  assert.equal(palOpen, palClose, `web/palette.css braces must be balanced (${palOpen} vs ${palClose})`);
   assert.equal(indexHtml.includes('\uFFFD'), false, 'Mojibake found in web/index.html');
   assert.equal(styleCss.includes('\uFFFD'), false, 'Mojibake found in web/style.css');
+  assert.equal(paletteCss.includes('\uFFFD'), false, 'Mojibake found in web/palette.css');
   assert.equal(/\sstyle\s*=/i.test(indexHtml), false, 'Inline style="..." attributes forbidden in web/index.html');
   assert.equal(/\son[a-z]+\s*=/i.test(indexHtml), false, 'Inline event handlers forbidden under strict CSP');
   assert.equal(/<script[^>]+src\s*=\s*["']https?:\/\//i.test(indexHtml), false, 'External script CDN forbidden');
   assert.equal(/<link[^>]+href\s*=\s*["']https?:\/\//i.test(indexHtml), false, 'External stylesheet CDN forbidden');
   assert.equal(/@import\s+url\s*\(\s*["']?https?:\/\//i.test(styleCss), false, 'External CSS @import forbidden');
+  assert.equal(/@import\s+url\s*\(\s*["']?https?:\/\//i.test(paletteCss), false, 'External CSS @import forbidden in palette.css');
 
   // 3. Windows compatibility audit across src/**/*.js
   const srcFiles = [];
@@ -408,6 +417,13 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
     'confirmClearAliasesSummary',
     'cancelClearAliasesBtn',
     'applyClearAliasesBtn',
+    'lgBackdropCanvas',
+    'workTabsLens',
+    'liquidGlassModes',
+    'themeModeGroup',
+    'accentSwatches',
+    'colorStyleGroup',
+    'pureBlackToggle',
   ]) {
     assert.ok(htmlIds.has(aliasId), `Magpie alias UI control #${aliasId} missing from web/index.html`);
   }
@@ -604,8 +620,28 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
       byId('startScanBtn').disabled === false
     ));
 
-    // 1. Initial load: merged header, decluttered Step 1/2/3, all supported models selected
+    // 1. Initial load: FlClash Blue · Vivid + Ultra liquid glass defaults + decluttered Step 1/2/3
+    assert.equal(document.documentElement.dataset.accent, 'blue', 'Default accent must be FlClash blue');
+    assert.equal(document.documentElement.dataset.style, 'vivid', 'Default color style must be vivid');
+    assert.equal(document.documentElement.dataset.liquidGlass, 'ultra', 'Default liquid glass mode must be ultra');
     assert.equal(byId('connectionBadge').hidden, true, 'Redundant #connectionBadge hidden when connected');
+
+    // Verify switching glass mode & accent updates dataset and localStorage cleanly
+    const stdBtn = byId('liquidGlassModes').querySelectorAll('button').find(b => b.dataset.glass === 'standard');
+    assert.ok(stdBtn, 'Standard liquid glass button must exist');
+    stdBtn.click();
+    assert.equal(document.documentElement.dataset.liquidGlass, 'standard');
+    assert.equal(storageMap.get('magpie_dubias_glass'), 'standard');
+
+    const purpleBtn = byId('accentSwatches').querySelectorAll('button').find(b => b.dataset.accent === 'purple');
+    assert.ok(purpleBtn, 'Purple swatch button must exist');
+    purpleBtn.click();
+    assert.equal(document.documentElement.dataset.accent, 'purple');
+    assert.equal(storageMap.get('magpie_dubias_accent'), 'purple');
+
+    // Restore defaults for rest of test
+    byId('liquidGlassModes').querySelectorAll('button').find(b => b.dataset.glass === 'ultra').click();
+    byId('accentSwatches').querySelectorAll('button').find(b => b.dataset.accent === 'blue').click();
     assert.equal(byId('gatewayBadge').hidden, false, '#gatewayBadge visible when connected');
     assert.equal(byId('gatewayBadge').textContent, '网关正常');
     assert.equal(byId('adminBadge').textContent, '只读');

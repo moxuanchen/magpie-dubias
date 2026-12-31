@@ -1,5 +1,7 @@
 import { createToastManager, copyTextSafe, createReportController } from './report-view.js';
 import { createDetailController, createBankController } from './detail-modal.js';
+import { initLiquidGlass } from './liquid-glass.js';
+import { initDropdowns, syncDropdown } from './fl-dropdown.js';
 
 const el = id => document.getElementById(id);
 const pageKey = document.querySelector('meta[name="modeldial-page"]')?.content || '';
@@ -176,30 +178,72 @@ async function send(op, params = {}, timeout = 45_000) {
 const safe = fn => void Promise.resolve().then(fn).catch(err => showNotice(err.message || '操作失败', 'error'));
 
 // =========================================================================
-// Theme Switcher
+// FlClash Appearance & Liquid Glass Shader Controller
 // =========================================================================
-const THEME_CYCLE = ['auto', 'light', 'dark'];
-const THEME_NAMES = { auto: '自动', light: '浅色', dark: '深色' };
-let currentTheme = 'auto';
+const appearance = initLiquidGlass({
+  onThemeLabel(label) {
+    const node = el('themeLabel');
+    if (node) node.textContent = label;
+  },
+});
+initDropdowns(document);
 
-function applyTheme(theme, persist = true) {
-  currentTheme = THEME_CYCLE.includes(theme) ? theme : 'auto';
-  if (currentTheme === 'auto') delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = currentTheme;
-  el('themeLabel').textContent = THEME_NAMES[currentTheme];
-  if (persist) {
-    try { localStorage.setItem('modeldial_detector_theme', currentTheme); } catch { /* sandbox */ }
+function syncAppearanceUi() {
+  const st = appearance.getState();
+  for (const btn of el('liquidGlassModes').querySelectorAll('button[role="radio"]')) {
+    btn.setAttribute('aria-checked', String(btn.dataset.glass === st.liquidGlass));
   }
+  for (const btn of el('themeModeGroup').querySelectorAll('button[role="radio"]')) {
+    btn.setAttribute('aria-checked', String(btn.dataset.themeMode === st.themeMode));
+  }
+  for (const btn of el('accentSwatches').querySelectorAll('button[role="radio"]')) {
+    btn.setAttribute('aria-checked', String(btn.dataset.accent === st.accent));
+  }
+  for (const btn of el('colorStyleGroup').querySelectorAll('button[role="radio"]')) {
+    btn.setAttribute('aria-checked', String(btn.dataset.colorStyle === st.style));
+  }
+  el('pureBlackToggle').checked = Boolean(st.pureBlack);
 }
 
-try {
-  applyTheme(localStorage.getItem('modeldial_detector_theme') || 'auto', false);
-} catch {
-  applyTheme('auto', false);
-}
+syncAppearanceUi();
 
 el('themeToggle').addEventListener('click', () => {
-  applyTheme(THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme) + 1) % THEME_CYCLE.length], true);
+  appearance.cycleThemeMode();
+  syncAppearanceUi();
+});
+
+el('liquidGlassModes').addEventListener('click', event => {
+  const btn = event.target.closest('button[role="radio"]');
+  if (!btn?.dataset.glass) return;
+  appearance.setLiquidGlass(btn.dataset.glass);
+  syncAppearanceUi();
+  appearance.updateWorkTabsLens(true);
+});
+
+el('themeModeGroup').addEventListener('click', event => {
+  const btn = event.target.closest('button[role="radio"]');
+  if (!btn?.dataset.themeMode) return;
+  appearance.setThemeMode(btn.dataset.themeMode);
+  syncAppearanceUi();
+});
+
+el('accentSwatches').addEventListener('click', event => {
+  const btn = event.target.closest('button[role="radio"]');
+  if (!btn?.dataset.accent) return;
+  appearance.setAccent(btn.dataset.accent);
+  syncAppearanceUi();
+});
+
+el('colorStyleGroup').addEventListener('click', event => {
+  const btn = event.target.closest('button[role="radio"]');
+  if (!btn?.dataset.colorStyle) return;
+  appearance.setStyle(btn.dataset.colorStyle);
+  syncAppearanceUi();
+});
+
+el('pureBlackToggle').addEventListener('change', () => {
+  appearance.setPureBlack(el('pureBlackToggle').checked);
+  syncAppearanceUi();
 });
 
 // =========================================================================
@@ -386,6 +430,7 @@ el('workTabs').addEventListener('click', event => {
   el('panelMagpie').hidden = tab !== 'magpie';
   el('panelExternal').hidden = tab !== 'external';
   el('panelManual').hidden = tab !== 'manual';
+  appearance.updateWorkTabsLens(true);
   if (tab === 'external' && !externalProfiles.length) safe(loadExternalProfiles);
 });
 
@@ -1500,6 +1545,7 @@ function resetExternalForm() {
   el('extName').value = '';
   el('extBaseUrl').value = '';
   el('extProtocol').value = 'auto';
+  syncDropdown(el('extProtocol'));
   el('extApiKey').value = '';
   el('extSaveKey').checked = false;
   el('extHeaders').value = '';
@@ -1520,6 +1566,7 @@ function loadProfileIntoForm(profile) {
   el('extName').value = profile.name || '';
   el('extBaseUrl').value = profile.baseUrl || '';
   el('extProtocol').value = profile.protocol || 'auto';
+  syncDropdown(el('extProtocol'));
   el('extApiKey').value = '';
   el('extSaveKey').checked = Boolean(profile.hasSavedKey);
   el('extHeaders').value = formatHeadersText(profile.headers);
@@ -2533,6 +2580,7 @@ async function refreshState() {
       selectRun(latestId);
     }
     sel.value = selectedRunId;
+    syncDropdown(sel);
 
     renderBlockedList();
     if (!selectedRunId || !shownRun || data.active === selectedRunId || prev?.active === selectedRunId) {

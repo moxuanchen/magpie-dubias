@@ -1,4 +1,5 @@
 import { copyTextSafe } from './report-view.js';
+import { syncDropdown } from './fl-dropdown.js';
 
 function elTag(tag, className, text) {
   const node = document.createElement(tag);
@@ -404,6 +405,7 @@ export function createBankController({ el, send, formatTime, showToast, onBanksU
     const interval = String(cfg.intervalHours ?? 12);
     const select = el('bankSyncInterval');
     if ([...select.options].some(o => o.value === interval)) select.value = interval;
+    syncDropdown(select);
 
     const cards = el('bankCards');
     cards.replaceChildren();
