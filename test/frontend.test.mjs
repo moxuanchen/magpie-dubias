@@ -489,6 +489,17 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
   assert.match(detailModalJs, /有候选/, 'detail-modal.js must localize candidates enum to Chinese');
   assert.match(detailModalJs, /未指定/, 'detail-modal.js must localize unset enum to Chinese');
   assert.match(detailModalJs, /已同步/, 'detail-modal.js must localize lastSyncStatus values to Chinese');
+
+  // 8. Button animation & cascade hygiene regression checks
+  assert.match(styleCss, /@property\s+--lg-x\s*\{[^}]*inherits:\s*false/, '--lg-x must be non-inheriting @property');
+  assert.match(styleCss, /@property\s+--lg-y\s*\{[^}]*inherits:\s*false/, '--lg-y must be non-inheriting @property');
+  assert.match(styleCss, /button,\s*select,\s*input\[type="text"\][\s\S]*?border-radius:\s*18px;/, 'Base button must use exact half-height radius (18px) instead of 999px to prevent negative radius overshoot');
+  assert.match(styleCss, /:where\(button\):hover:not\(:disabled\)/, 'Base button hover must use :where(button) so active pills/tabs are not overridden');
+  assert.match(styleCss, /\.fl-select-trigger:active:not\(:disabled\)\s*\{[\s\S]*?transform:\s*none;/, 'Select trigger must not scale on :active (prevents misaligned dropdown menu bounds)');
+  assert.match(styleCss, /\.fl-dropdown-item:active:not\(:disabled\)\s*\{[\s\S]*?transform:\s*none;/, 'Dropdown menu items must not abruptly scale on :active');
+  assert.equal(/\.fl-dropdown-menu[\s\S]{0,600}(?<![a-z-])filter:\s*blur\(/m.test(styleCss), false, 'Dropdown menu must not combine filter: blur() with backdrop-filter');
+  assert.equal(styleCss.includes('translateY(-0.5px)'), false, 'chip-btn must not use subpixel translateY(-0.5px) that clobbers :active transform');
+  assert.equal(styleCss.includes('1.163'), false, 'Over-bouncy 1.163 spring overshoot must be replaced with calm damped spring');
 });
 
 async function waitUntil(predicate, timeoutMs = 4000, stepMs = 15) {
@@ -657,6 +668,45 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
     assert.equal(familyBuiltins.includes('claude'), false, 'Claude chip hidden when 0 Claude models');
     assert.equal(familyBuiltins.includes('gemini'), false, 'Gemini chip hidden when 0 Gemini models');
     assert.equal(familyBuiltins.includes('all'), true, '全部 chip always present');
+
+    // In-place button preservation: toggling quick-group chips must not destroy & recreate buttons mid-animation
+    const allGroupBtnBefore = byId('modelGroupBar').querySelector('.group-chip[data-builtin="all"]');
+    const gptMainBtnBefore = byId('modelGroupBar').querySelector('.group-chip[data-builtin="gpt_main"]');
+    if (gptMainBtnBefore) {
+      gptMainBtnBefore.click();
+      assert.equal(
+        byId('modelGroupBar').querySelector('.group-chip[data-builtin="gpt_main"]'),
+        gptMainBtnBefore,
+        'Clicking model group chip must update aria-pressed in place without recreating button node',
+      );
+      assert.equal(gptMainBtnBefore.getAttribute('aria-pressed'), 'true');
+      allGroupBtnBefore.click();
+      assert.equal(
+        byId('modelGroupBar').querySelector('.group-chip[data-builtin="all"]'),
+        allGroupBtnBefore,
+        'Restoring 全部 chip must preserve button DOM identity',
+      );
+      assert.equal(allGroupBtnBefore.getAttribute('aria-pressed'), 'true');
+    }
+
+    const codexTabBefore = byId('providerTabs').querySelector('.tab-pill[data-provider="codex"]');
+    const allTabBefore = byId('providerTabs').querySelector('.tab-pill[data-provider="all"]');
+    assert.ok(codexTabBefore && allTabBefore, 'Provider tabs Codex and 全部 must exist');
+    allTabBefore.click();
+    assert.equal(
+      byId('providerTabs').querySelector('.tab-pill[data-provider="all"]'),
+      allTabBefore,
+      'Switching provider tab must update aria-selected in place without recreating button node',
+    );
+    assert.equal(allTabBefore.getAttribute('aria-selected'), 'true');
+    codexTabBefore.click();
+    assert.equal(
+      byId('providerTabs').querySelector('.tab-pill[data-provider="codex"]'),
+      codexTabBefore,
+      'Switching back to Codex tab must preserve button DOM identity',
+    );
+    assert.equal(codexTabBefore.getAttribute('aria-selected'), 'true');
+    await waitUntil(() => byId('startScanBtn').disabled === false);
 
     // Model chips: single-line without inline .eng-badge, tooltip holds engine coverage
     const modelLabels = byId('modelOptions').children;

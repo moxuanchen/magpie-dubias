@@ -595,10 +595,8 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
       }
     });
 
-    window.addEventListener?.('pointermove', event => {
-      if (webgl && state.liquidGlass === 'ultra' && window.innerWidth && window.innerHeight) {
-        webgl.setPointer(event.clientX / window.innerWidth, event.clientY / window.innerHeight);
-      }
+    const updateInteractiveGlow = event => {
+      if (event.pointerType === 'touch') return;
       const btn = event.target?.closest?.('.lg-interactive');
       if (btn && btn.style && typeof btn.getBoundingClientRect === 'function') {
         const rect = btn.getBoundingClientRect();
@@ -609,6 +607,14 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
           btn.style.setProperty('--lg-y', `${py.toFixed(1)}%`);
         }
       }
+    };
+
+    window.addEventListener?.('pointerover', updateInteractiveGlow, { passive: true });
+    window.addEventListener?.('pointermove', event => {
+      if (webgl && state.liquidGlass === 'ultra' && window.innerWidth && window.innerHeight) {
+        webgl.setPointer(event.clientX / window.innerWidth, event.clientY / window.innerHeight);
+      }
+      updateInteractiveGlow(event);
     }, { passive: true });
 
     window.addEventListener?.('resize', () => {

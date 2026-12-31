@@ -422,7 +422,7 @@ function renderHeaderStatus(state) {
 // =========================================================================
 el('workTabs').addEventListener('click', event => {
   const btn = event.target.closest('.work-tab');
-  if (!btn) return;
+  if (!btn || btn.getAttribute('aria-selected') === 'true') return;
   const tab = btn.dataset.worktab;
   for (const item of el('workTabs').querySelectorAll('.work-tab')) {
     item.setAttribute('aria-selected', String(item.dataset.worktab === tab));
@@ -564,6 +564,7 @@ function makeCustomGroupChip(group, isActive, onApply, onDelete) {
   const wrap = document.createElement('span');
   wrap.className = 'group-chip-wrap';
   wrap.dataset.active = String(isActive);
+  wrap.dataset.groupKey = `custom:${group.id}:${group.name}:${group.items?.length || 0}`;
 
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -589,12 +590,34 @@ function renderAccountGroupBar() {
     ['available', '全部可用'],
     ['anomaly', lastAnomalyAccountIds.length ? `上次异常 (${lastAnomalyAccountIds.length})` : '上次异常'],
   ];
+  const expectedKeys = [
+    ...builtins.map(([key]) => `builtin:${key}`),
+    ...accountGroups.map(grp => `custom:${grp.id}:${grp.name}:${grp.items?.length || 0}`),
+  ];
+
+  const existing = bar.children;
+  if (existing.length === expectedKeys.length && expectedKeys.every((k, i) => existing[i]?.dataset?.groupKey === k)) {
+    builtins.forEach(([key, label], i) => {
+      const btn = existing[i];
+      btn.setAttribute('aria-pressed', String(activeAccountGroupKey === key));
+      if (btn.textContent !== label) btn.textContent = label;
+    });
+    accountGroups.forEach((grp, idx) => {
+      const wrap = existing[builtins.length + idx];
+      const isActive = activeAccountGroupKey === `custom:${grp.id}`;
+      wrap.dataset.active = String(isActive);
+      const btn = wrap.querySelector('.group-chip');
+      if (btn) btn.setAttribute('aria-pressed', String(isActive));
+    });
+    return;
+  }
 
   const nodes = builtins.map(([key, label]) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'group-chip';
     btn.dataset.builtin = key;
+    btn.dataset.groupKey = `builtin:${key}`;
     btn.setAttribute('aria-pressed', String(activeAccountGroupKey === key));
     btn.textContent = label;
     btn.addEventListener('click', () => applyBuiltinAccountGroup(key));
@@ -603,11 +626,12 @@ function renderAccountGroupBar() {
 
   for (const grp of accountGroups) {
     const gKey = `custom:${grp.id}`;
+    const gid = grp.id;
     nodes.push(makeCustomGroupChip(
       grp,
       activeAccountGroupKey === gKey,
-      () => applyCustomAccountGroup(grp),
-      () => deleteSavedGroup(grp.id),
+      () => applyCustomAccountGroup(accountGroups.find(g => g.id === gid) || grp),
+      () => deleteSavedGroup(gid),
     ));
   }
   bar.replaceChildren(...nodes);
@@ -696,11 +720,31 @@ function renderModelGroupBar() {
   }
   builtins.push(['all', '全部']);
 
+  const expectedKeys = [
+    ...builtins.map(([key]) => `builtin:${key}`),
+    ...modelGroups.map(grp => `custom:${grp.id}:${grp.name}:${grp.items?.length || 0}`),
+  ];
+  const existing = bar.children;
+  if (existing.length === expectedKeys.length && expectedKeys.every((k, i) => existing[i]?.dataset?.groupKey === k)) {
+    builtins.forEach(([key], i) => {
+      existing[i].setAttribute('aria-pressed', String(activeModelGroupKey === key));
+    });
+    modelGroups.forEach((grp, idx) => {
+      const wrap = existing[builtins.length + idx];
+      const isActive = activeModelGroupKey === `custom:${grp.id}`;
+      wrap.dataset.active = String(isActive);
+      const btn = wrap.querySelector('.group-chip');
+      if (btn) btn.setAttribute('aria-pressed', String(isActive));
+    });
+    return;
+  }
+
   const nodes = builtins.map(([key, label]) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'group-chip';
     btn.dataset.builtin = key;
+    btn.dataset.groupKey = `builtin:${key}`;
     btn.setAttribute('aria-pressed', String(activeModelGroupKey === key));
     btn.textContent = label;
     btn.addEventListener('click', () => applyBuiltinModelGroup(key));
@@ -709,11 +753,12 @@ function renderModelGroupBar() {
 
   for (const grp of modelGroups) {
     const gKey = `custom:${grp.id}`;
+    const gid = grp.id;
     nodes.push(makeCustomGroupChip(
       grp,
       activeModelGroupKey === gKey,
-      () => applyCustomModelGroup(grp),
-      () => deleteSavedGroup(grp.id),
+      () => applyCustomModelGroup(modelGroups.find(g => g.id === gid) || grp),
+      () => deleteSavedGroup(gid),
     ));
   }
   bar.replaceChildren(...nodes);
@@ -1017,6 +1062,24 @@ function renderProviderTabs() {
   for (const p of providersList) {
     if (p.id === 'codex') continue;
     tabs.push({ id: p.id, label: p.name || p.id, count: p.total });
+  }
+
+  const existing = container.children;
+  const canPatchInPlace = existing.length === tabs.length && tabs.every((t, i) => {
+    const btn = existing[i];
+    if (btn?.dataset?.provider !== t.id) return false;
+    const hasCount = t.count !== null && t.count !== undefined;
+    return Boolean(btn.querySelector('.tab-count')) === hasCount;
+  });
+
+  if (canPatchInPlace) {
+    tabs.forEach((t, i) => {
+      const btn = existing[i];
+      btn.setAttribute('aria-selected', String(t.id === activeProvider));
+      const cnt = btn.querySelector('.tab-count');
+      if (cnt && cnt.textContent !== String(t.count)) cnt.textContent = String(t.count);
+    });
+    return;
   }
 
   container.replaceChildren(...tabs.map(t => {

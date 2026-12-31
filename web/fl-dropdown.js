@@ -65,6 +65,18 @@ function bindGlobalListeners() {
   window.addEventListener('resize', () => {
     if (openInstance) openInstance.reposition();
   }, { passive: true });
+
+  window.addEventListener('scroll', event => {
+    if (!openInstance) return;
+    if (openInstance.menu && event.target && openInstance.menu.contains?.(event.target)) return;
+    const rect = openInstance.trigger.getBoundingClientRect();
+    const vh = window.innerHeight || 720;
+    if (rect.bottom < 0 || rect.top > vh) {
+      closeOpenMenu(false);
+    } else {
+      openInstance.reposition();
+    }
+  }, { capture: true, passive: true });
 }
 
 function enhanceSelect(select) {
@@ -91,8 +103,20 @@ function enhanceSelect(select) {
   shell.append(trigger);
 
   let menu = null;
+  let closingMenuNode = null;
   let activeIndex = -1;
   let removeTimer = 0;
+
+  function flushClosingMenu() {
+    if (removeTimer) {
+      clearTimeout(removeTimer);
+      removeTimer = 0;
+    }
+    if (closingMenuNode) {
+      closingMenuNode.remove();
+      closingMenuNode = null;
+    }
+  }
 
   const getOptions = () => [...select.options];
 
@@ -214,15 +238,18 @@ function enhanceSelect(select) {
 
   function close(restoreFocus = false) {
     if (!menu) return;
+    flushClosingMenu();
     const closingMenu = menu;
     menu = null;
+    closingMenuNode = closingMenu;
     trigger.setAttribute('aria-expanded', 'false');
     closingMenu.classList.remove('is-open');
     closingMenu.classList.add('is-closing');
-    if (removeTimer) clearTimeout(removeTimer);
     removeTimer = setTimeout(() => {
+      removeTimer = 0;
+      if (closingMenuNode === closingMenu) closingMenuNode = null;
       closingMenu.remove();
-    }, 200);
+    }, 150);
     if (restoreFocus && typeof trigger.focus === 'function') {
       trigger.focus();
     }
@@ -235,10 +262,7 @@ function enhanceSelect(select) {
       closeOpenMenu(true);
       return;
     }
-    if (removeTimer) {
-      clearTimeout(removeTimer);
-      removeTimer = 0;
-    }
+    flushClosingMenu();
 
     menu = buildMenu();
     const hostDialog = trigger.closest?.('dialog[open]');
