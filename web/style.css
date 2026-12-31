@@ -794,7 +794,14 @@ button.text-button:disabled {
   background: var(--block);
   justify-self: start;
   max-width: 100%;
+  isolation: isolate;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.work-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 :root:not([data-liquid-glass="none"]) .work-tabs {
@@ -818,24 +825,25 @@ button.text-button:disabled {
   box-shadow: var(--shadow-sm), inset 0 1px 0 var(--lg-rim-top);
   pointer-events: none;
   z-index: 0;
+  opacity: 0;
+  transition: none;
+  will-change: transform, width;
+}
+
+.work-tabs-lens.is-ready {
+  opacity: 1;
+}
+
+.work-tabs-lens.is-animated {
   transition:
-    transform 0.42s var(--spring),
-    width 0.36s var(--spring),
-    box-shadow 0.28s ease,
-    background-color 0.28s ease;
-}
-
-.work-tabs-lens.is-lifting {
-  box-shadow: var(--shadow-lens), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-}
-
-:root[data-liquid-glass="ultra"][data-lg-svg="1"] .work-tabs-lens.is-lifting {
-  backdrop-filter: url(#lg-lens-refract) saturate(1.4);
+    transform 0.24s cubic-bezier(0.2, 0, 0, 1),
+    width 0.24s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .work-tab {
   position: relative;
   z-index: 1;
+  flex-shrink: 0;
   height: 34px;
   padding: 0 16px;
   border-radius: var(--r-full);
@@ -843,7 +851,7 @@ button.text-button:disabled {
   color: var(--on-surface-variant);
   font-size: 13.5px;
   font-weight: 600;
-  transition: color 0.2s ease, background-color 0.2s ease;
+  transition: color 0.18s ease, background-color 0.18s ease;
 }
 
 .work-tab:hover:not(:disabled) {
@@ -851,10 +859,13 @@ button.text-button:disabled {
   color: var(--on-surface);
 }
 
+.work-tab:active:not(:disabled) {
+  transform: none;
+}
+
 .work-tab[aria-selected="true"] {
   background: transparent;
   color: var(--primary);
-  font-weight: 700;
 }
 
 /* Fallback active fill when lens hasn't measured yet (MiniDOM / None mode) */
@@ -2401,6 +2412,9 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+  .work-tabs-lens.is-animated {
+    transition: none;
   }
 }
 

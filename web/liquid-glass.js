@@ -510,7 +510,6 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
 
   let svgMounted = false;
   let webgl = null;
-  let liftTimer = 0;
 
   function applyDomState() {
     if (state.themeMode === 'auto') delete root.dataset.theme;
@@ -542,20 +541,27 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
     }
   }
 
-  function updateWorkTabsLens(animateLift = false) {
+  function updateWorkTabsLens(animate = false) {
     if (!hasBrowser) return;
     const tabs = document.getElementById('workTabs');
     const lens = document.getElementById('workTabsLens');
     if (!tabs || !lens || !lens.style) return;
+    if (state.liquidGlass === 'none') {
+      lens.classList.remove('is-ready', 'is-animated');
+      return;
+    }
     const activeTab = tabs.querySelector('.work-tab[aria-selected="true"]');
-    if (!activeTab || typeof activeTab.offsetLeft !== 'number' || !activeTab.offsetWidth) return;
+    if (!activeTab || typeof activeTab.offsetLeft !== 'number' || !activeTab.offsetWidth) {
+      lens.classList.remove('is-ready', 'is-animated');
+      return;
+    }
 
+    const shouldAnimate = Boolean(animate && lens.classList.contains('is-ready') && !reducedMotionQuery?.matches);
+    lens.classList.toggle('is-animated', shouldAnimate);
     lens.style.width = `${activeTab.offsetWidth}px`;
     lens.style.transform = `translate3d(${activeTab.offsetLeft}px, 0, 0)`;
-    if (animateLift) {
-      lens.classList.add('is-lifting');
-      if (liftTimer) clearTimeout(liftTimer);
-      liftTimer = setTimeout(() => lens.classList.remove('is-lifting'), 320);
+    if (!lens.classList.contains('is-ready')) {
+      lens.classList.add('is-ready');
     }
   }
 
@@ -614,6 +620,12 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
       requestAnimationFrame(() => updateWorkTabsLens(false));
     }
     setTimeout(() => updateWorkTabsLens(false), 120);
+    document.fonts?.ready?.then(() => updateWorkTabsLens(false));
+    const tabsEl = document.getElementById('workTabs');
+    if (tabsEl && typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => updateWorkTabsLens(false));
+      ro.observe(tabsEl);
+    }
   }
 
   return {
@@ -657,6 +669,12 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
       writeStore(STORAGE_KEYS.glass, mode);
       applyDomState();
       if (webgl && mode === 'ultra') webgl.refresh();
+      if (hasBrowser) {
+        updateWorkTabsLens(false);
+        if (mode !== 'none' && typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => updateWorkTabsLens(false));
+        }
+      }
     },
     updateWorkTabsLens,
     refreshShaderColors() {

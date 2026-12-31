@@ -217,7 +217,7 @@ el('liquidGlassModes').addEventListener('click', event => {
   if (!btn?.dataset.glass) return;
   appearance.setLiquidGlass(btn.dataset.glass);
   syncAppearanceUi();
-  appearance.updateWorkTabsLens(true);
+  appearance.updateWorkTabsLens(false);
 });
 
 el('themeModeGroup').addEventListener('click', event => {
