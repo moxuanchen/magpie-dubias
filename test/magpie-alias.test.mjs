@@ -20,7 +20,7 @@ import { createStore } from '../src/store.js';
 import { startStandalone } from '../src/index.js';
 import { createMockMagpieGateway } from './helpers/mock-gateway.mjs';
 
-function makeTempDir(prefix = 'modeldial-alias-') {
+function makeTempDir(prefix = 'magpie-dubias-alias-') {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
@@ -43,7 +43,7 @@ function makePageClient(instance) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-ModelDial-Page': instance.pageToken,
+        'X-Magpie-Dubias-Page': instance.pageToken,
       },
       body: JSON.stringify(body),
     });
@@ -595,7 +595,7 @@ test('createMagpieAliasSyncer: arg-array execFile safety, injection guards, seri
 });
 
 test('SQLite store migration safely adds magpie alias columns to legacy account_notes table', () => {
-  const dataDir = makeTempDir('modeldial-alias-mig-');
+  const dataDir = makeTempDir('magpie-dubias-alias-mig-');
   const dbPath = join(dataDir, 'legacy.sqlite');
   try {
     // Seed a pre-feature legacy database without magpieBaseAlias / magpieSyncedAlias / magpieSyncedAt
@@ -660,7 +660,7 @@ test('SQLite store migration safely adds magpie alias columns to legacy account_
 });
 
 test('Scanner E2E: auto-sync, baseLabel dedup, in-place overwrite, external rename, syncMagpieAlias toggle, applyBatchNotes, saveAccountNote, clearMagpieAliases, and CLI failure resilience', async () => {
-  const dataDir = makeTempDir('modeldial-alias-e2e-');
+  const dataDir = makeTempDir('magpie-dubias-alias-e2e-');
   let phase = 'scan1';
 
   const gw = await createMockMagpieGateway({

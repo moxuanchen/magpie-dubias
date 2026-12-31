@@ -4,7 +4,7 @@ import { initLiquidGlass } from './liquid-glass.js';
 import { initDropdowns, syncDropdown } from './fl-dropdown.js';
 
 const el = id => document.getElementById(id);
-const pageKey = document.querySelector('meta[name="modeldial-page"]')?.content || '';
+const pageKey = document.querySelector('meta[name="magpie-dubias-page"]')?.content || '';
 
 const STATUS_LABELS = {
   pending: '排队中',
@@ -152,7 +152,7 @@ async function send(op, params = {}, timeout = 45_000) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-ModelDial-Page': pageKey,
+      'X-Magpie-Dubias-Page': pageKey,
     },
     body: JSON.stringify({ op, ...params }),
     signal: AbortSignal.timeout(timeout),
@@ -372,7 +372,7 @@ el('closeScheduleDialogBtn').addEventListener('click', () => el('scheduleDialog'
 el('doneScheduleDialogBtn').addEventListener('click', () => el('scheduleDialog').close());
 
 el('copyAdminKeyHintBtn').addEventListener('click', async () => {
-  const hint = el('adminKeyPathHint').textContent || 'modeldial-detector/admin-key';
+  const hint = el('adminKeyPathHint').textContent || 'magpie-dubias/admin-key';
   try {
     await copyTextSafe(hint);
     showToast('已复制路径提示', 'success');
@@ -414,7 +414,7 @@ function renderHeaderStatus(state) {
   const settingsAdminPill = el('settingsAdminPill');
   settingsAdminPill.textContent = canManage ? '可管理启停' : '只读检测模式';
   settingsAdminPill.dataset.status = canManage ? 'match' : 'review';
-  el('adminKeyPathHint').textContent = state?.adminKeyPath || '~/.config/magpie/modeldial-detector/admin-key';
+  el('adminKeyPathHint').textContent = state?.adminKeyPath || '~/.config/magpie/magpie-dubias/admin-key';
 }
 
 // =========================================================================

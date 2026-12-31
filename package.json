@@ -1,7 +1,11 @@
 {
   "name": "magpie-dubias",
-  "version": "1.0.1",
-  "description": "Dubias LLM fingerprint batch detector (89+ models, WASM rerank, Bayesian tokenizer probe) for Magpie accounts, external API relays, and manual blind checks.",
+  "version": "2.0.0",
+  "description": "Magpie Dubias — Dubias LLM fingerprint batch detector (89+ models, WASM rerank, Bayesian tokenizer probe) with FlClash liquid glass UI for Magpie accounts, external API relays, and manual blind checks.",
+  "author": {
+    "name": "moxuanchen",
+    "url": "https://github.com/moxuanchen"
+  },
   "type": "module",
   "main": "./src/index.js",
   "license": "MIT",
@@ -21,7 +25,9 @@
     "magpie-page",
     "opencode-plugin",
     "model-fingerprint",
-    "dubias"
+    "dubias",
+    "flclash",
+    "liquid-glass"
   ],
   "files": [
     "LICENSE",
@@ -38,18 +44,18 @@
     "sync-upstream": "node scripts/sync-upstream.mjs"
   },
   "magpie": {
-    "name": "模型指纹批检 (Dubias)",
+    "name": "Magpie Dubias",
     "summary": {
-      "zh": "Dubias 模型指纹批检：支持 89+ 模型共享指纹库、WASM 重排与可选贝叶斯分词器探针，覆盖 Magpie 账号、外部中转站与免 Key 手动盲测，自动同步指纹库与账号别名。",
-      "en": "Dubias model fingerprint detector (89+ models, WASM rerank, optional Bayesian tokenizer probe) for Magpie accounts, external API relays, and manual checks, with auto-syncing banks and native alias sync."
+      "zh": "Dubias 单引擎模型指纹批检（89+ 模型共享库、WASM 重排、可选贝叶斯分词探针）+ FlClash 液态玻璃工作台；支持 Magpie 账号、外部中转站与免 Key 盲测，自动同步指纹库与账号别名。",
+      "en": "Dubias LLM fingerprint detector (89+ models, WASM rerank, optional Bayesian tokenizer probe) with FlClash liquid glass UI for Magpie accounts, external relays, and keyless blind checks."
     },
-    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiBmaWxsPSJub25lIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSI2NCIgeTI9IjY0IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMGYxNzJhIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMWUzYThhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTE2IDM4YTE2IDE2IDAgMSAxIDMyIDAiIHN0cm9rZT0iIzM4YmRmOCIgc3Ryb2tlLXdpZHRoPSIzLjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjxwYXRoIGQ9Ik0yMiAzOWExMCAxMCAwIDEgMSAyMCAwIiBzdHJva2U9IiNhNWYzZmMiIHN0cm9rZS13aWR0aD0iMy41IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48cGF0aCBkPSJNMjggNDBhNCA0IDAgMSAxIDggMCIgc3Ryb2tlPSIjZjhmYWZjIiBzdHJva2Utd2lkdGg9IjMuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PGxpbmUgeDE9IjMyIiB5MT0iNDAiIHgyPSI0MyIgeTI9IjI1IiBzdHJva2U9IiMyMmM1NWUiIHN0cm9rZS13aWR0aD0iMy41IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjQwIiByPSIzIiBmaWxsPSIjZjhmYWZjIi8+PGNpcmNsZSBjeD0iMjAiIGN5PSI0OSIgcj0iMi41IiBmaWxsPSIjMzhiZGY4Ii8+PGNpcmNsZSBjeD0iMzIiIGN5PSI0OSIgcj0iMi41IiBmaWxsPSIjYTVmM2ZjIi8+PGNpcmNsZSBjeD0iNDQiIGN5PSI0OSIgcj0iMi41IiBmaWxsPSIjMjJjNTVlIi8+PC9zdmc+",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJiIiB4MT0iMCIgeTE9IjAiIHgyPSI2NCIgeTI9IjY0IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PHN0b3Agc3RvcC1jb2xvcj0iIzAwN0FGRiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzJGODNGRiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJyIiB4MT0iMCIgeTE9IjAiIHgyPSIwIiB5Mj0iNjQiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj48c3RvcCBzdG9wLWNvbG9yPSIjZmZmIiBzdG9wLW9wYWNpdHk9Ii41NSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2ZmZiIgc3RvcC1vcGFjaXR5PSIuMTgiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxOCIgZmlsbD0idXJsKCNiKSIvPjxyZWN0IHg9IjEuNSIgeT0iMS41IiB3aWR0aD0iNjEiIGhlaWdodD0iNjEiIHJ4PSIxNi41IiBzdHJva2U9InVybCgjcikiIHN0cm9rZS13aWR0aD0iMS41Ii8+PGcgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjMuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIj48cGF0aCBkPSJNMTYgMzZhMTYgMTYgMCAwIDEgMzIgMGMwIDYtMiAxMS01IDE0IiBzdHJva2Utb3BhY2l0eT0iLjQ4Ii8+PHBhdGggZD0iTTIyIDM2YTEwIDEwIDAgMCAxIDIwIDBjMCA1LTEuNSA5LTQgMTIiIHN0cm9rZS1vcGFjaXR5PSIuNzgiLz48cGF0aCBkPSJNMjggMzZhNCA0IDAgMCAxIDggMGMwIDQtMS4yIDctMyAxMCIvPjwvZz48Y2lyY2xlIGN4PSI0NiIgY3k9IjE4IiByPSI0IiBmaWxsPSIjM0ZEMDYwIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMS41Ii8+PC9zdmc+",
     "page": {
-      "title": "模型指纹批检",
+      "title": "Magpie Dubias",
       "titles": {
-        "zh": "模型指纹批检",
-        "zh-TW": "模型指紋批檢",
-        "en": "Model Fingerprint Detector"
+        "zh": "Magpie Dubias",
+        "zh-TW": "Magpie Dubias",
+        "en": "Magpie Dubias"
       },
       "file": "boot/index.html",
       "service": {

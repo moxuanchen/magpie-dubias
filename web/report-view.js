@@ -46,7 +46,7 @@ export function downloadFileSafe(filename, content, mimeType = 'text/plain;chars
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = filename || 'modeldial-report.txt';
+  link.download = filename || 'dubias-report.txt';
   document.body.append(link);
   link.click();
   link.remove();

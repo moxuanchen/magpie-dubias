@@ -10,7 +10,7 @@ import { currentSlot, formatBeijingTime, nextSlots, parseCron } from '../src/cro
 import { createMockMagpieGateway } from './helpers/mock-gateway.mjs';
 import { createMockExternalRelay } from './helpers/mock-relays.mjs';
 
-function makeTempDir(prefix = 'modeldial-backend-') {
+function makeTempDir(prefix = 'magpie-dubias-backend-') {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
@@ -33,7 +33,7 @@ function makePageClient(instance) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-ModelDial-Page': instance.pageToken,
+        'X-Magpie-Dubias-Page': instance.pageToken,
         ...extraHeaders,
       },
       body: JSON.stringify(body),
@@ -251,7 +251,7 @@ test('Beijing-time Cron parser, slot calculation, and nextSlots (UTC+8)', () => 
 });
 
 test('Magpie Gateway E2E: multi-provider preview, auto-skip exhausted & 429, reasoning_effort 400 fallback, route verification, follow-up, notes, groups, admin ops, persistence', async () => {
-  const dataDir = makeTempDir('modeldial-magpie-e2e-');
+  const dataDir = makeTempDir('magpie-dubias-magpie-e2e-');
   const adminSecret = 'magpie-admin-SECRET-DO-NOT-LEAK-777777';
   const lowEffortRejectedOnce = new Set();
   const rateLimitOnce = new Set();
@@ -646,7 +646,7 @@ test('Magpie Gateway E2E: multi-provider preview, auto-skip exhausted & 429, rea
 });
 
 test('External API / Relay E2E: OpenAI Chat, OpenAI Responses, Anthropic Messages, /v1/models, model-name spoofing, 429 skip, and ZERO API Key leak audit', async () => {
-  const dataDir = makeTempDir('modeldial-ext-e2e-');
+  const dataDir = makeTempDir('magpie-dubias-ext-e2e-');
   const tempKey = 'sk-temp-RELAY-SECRET-NEVER-PERSIST-889900';
   const savedKey = 'sk-saved-VAULT-SECRET-0066778899';
 
@@ -849,7 +849,7 @@ test('External API / Relay E2E: OpenAI Chat, OpenAI Responses, Anthropic Message
 });
 
 test('Manual Copy-Paste Blind Test (no key), Cancel Mid-Run, and Bank Auto-Sync Config + Deferred Reload', async () => {
-  const dataDir = makeTempDir('modeldial-manual-e2e-');
+  const dataDir = makeTempDir('magpie-dubias-manual-e2e-');
   const gw = await createMockMagpieGateway({
     accounts: [
       {

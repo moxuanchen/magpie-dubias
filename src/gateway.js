@@ -1033,9 +1033,9 @@ export function createGateway({
       : firstChunkTimeout;
     const effIdleTimeout = Number.isFinite(options?.idleTimeout) ? options.idleTimeout : idleTimeout;
 
-    let session = `magpie-modeldial-${randomUUID()}`;
+    let session = `magpie-dubias-${randomUUID()}`;
     const executeCompletion = async state => {
-      session = `magpie-modeldial-${randomUUID()}`;
+      session = `magpie-dubias-${randomUUID()}`;
       const body = {
         model: target.model,
         messages: [{ role: 'user', content: challenge.prompt }],
@@ -1047,7 +1047,7 @@ export function createGateway({
       const out = await requestCompletion('/v1/chat/completions', {
         body,
         headers: {
-          'User-Agent': 'Magpie-ModelDial-Detector',
+          'User-Agent': 'Magpie-Dubias',
           'X-Magpie-Account': target.pin,
           'X-Magpie-Session': session,
           ...(state.useStream ? { Accept: 'text/event-stream, application/json' } : {}),
@@ -1197,7 +1197,7 @@ export function createGateway({
   async function probeTokenizer(target, probeInput, signal) {
     const prompt = typeof probeInput === 'string' ? probeInput : probeInput?.prompt ?? '';
     const maxTokens = Number.isInteger(probeInput?.maxTokens) ? probeInput.maxTokens : 4;
-    const session = `magpie-modeldial-tok-${randomUUID()}`;
+    const session = `magpie-dubias-tok-${randomUUID()}`;
     const started = Date.now();
     const data = await request('/v1/chat/completions', {
       body: {
@@ -1208,7 +1208,7 @@ export function createGateway({
         stream: false,
       },
       headers: {
-        'User-Agent': 'Magpie-ModelDial-Detector',
+        'User-Agent': 'Magpie-Dubias',
         'X-Magpie-Account': target.pin,
         'X-Magpie-Session': session,
       },

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Dubias Magpie 插件 Windows 一键安装、校验与卸载脚本。
+    Magpie Dubias 插件 Windows 一键安装、校验与卸载脚本。
 
 .DESCRIPTION
     自动定位本机 Magpie CLI (magpie.com / magpie.exe)、内置 Bun 运行时与配置目录，
@@ -161,8 +161,12 @@ function Test-PluginFiles([string]$Root) {
     } else {
         $errors += 'package.json 缺少 magpie.page.file 配置'
     }
+    $requiredRel += 'boot/boot.css'
     $requiredRel += 'web/index.html'
+    $requiredRel += 'web/palette.css'
     $requiredRel += 'web/app.js'
+    $requiredRel += 'web/liquid-glass.js'
+    $requiredRel += 'web/fl-dropdown.js'
     $requiredRel += 'web/style.css'
     $requiredRel += 'src/engines/index.js'
 
@@ -187,7 +191,7 @@ function Test-PluginFiles([string]$Root) {
 }
 
 function Show-AdminKeyHelp([string]$CfgDir) {
-    $dataDir = Join-Path $CfgDir 'modeldial-detector'
+    $dataDir = Join-Path $CfgDir 'magpie-dubias'
     $keyFile = Join-Path $dataDir 'admin-key'
     Write-Host ''
     Write-Host '=== 可选：启用账号启停管理权限（admin-key）===' -ForegroundColor Cyan
@@ -195,17 +199,17 @@ function Show-AdminKeyHelp([string]$CfgDir) {
     Write-Host '如需在页面内执行「启用 / 仅启用 / 屏蔽 / 恢复」账号操作，请按以下步骤配置本地专用管理密钥：'
     Write-Host ''
     Write-Host '  1. 在 Magpie 创建一个本机专用 gateway key 并开启 local admin 权限：'
-    Write-Host '     magpie gateway-key add modeldial-detector'
+    Write-Host '     magpie gateway-key add magpie-dubias'
     Write-Host '     magpie gateway-key admin <新密钥ID> local'
     Write-Host '  2. 将该密钥纯文本写入以下路径（仅本机可读，严禁上传或分享）：'
     Write-Host "     $keyFile"
-    Write-Host '  3. 或在启动前设置环境变量 MAGPIE_MODELDIAL_ADMIN_KEY。'
+    Write-Host '  3. 或在启动前设置环境变量 MAGPIE_DUBIAS_ADMIN_KEY（兼容旧变量 MAGPIE_MODELDIAL_ADMIN_KEY）。'
     Write-Host ''
 }
 
 function Invoke-Verify([string]$Cli, [string]$BunPath, [string]$CfgDir, [int]$CheckPort) {
     Write-Host '============================================================'
-    Write-Host '  Dubias Magpie 插件环境核验'
+    Write-Host '  Magpie Dubias 插件环境核验'
     Write-Host '============================================================'
 
     $allOk = $true
@@ -314,8 +318,14 @@ function Invoke-Verify([string]$Cli, [string]$BunPath, [string]$CfgDir, [int]$Ch
     }
 
     # Check optional admin-key presence (NEVER print contents!)
-    $adminKeyFile = Join-Path $CfgDir 'modeldial-detector\admin-key'
-    if ((Test-Path -LiteralPath $adminKeyFile -PathType Leaf) -or (-not [string]::IsNullOrWhiteSpace($env:MAGPIE_MODELDIAL_ADMIN_KEY))) {
+    $adminKeyFile = Join-Path $CfgDir 'magpie-dubias\admin-key'
+    $legacyAdminKeyFile = Join-Path $CfgDir 'modeldial-detector\admin-key'
+    if (
+        (Test-Path -LiteralPath $adminKeyFile -PathType Leaf) -or
+        (Test-Path -LiteralPath $legacyAdminKeyFile -PathType Leaf) -or
+        (-not [string]::IsNullOrWhiteSpace($env:MAGPIE_DUBIAS_ADMIN_KEY)) -or
+        (-not [string]::IsNullOrWhiteSpace($env:MAGPIE_MODELDIAL_ADMIN_KEY))
+    ) {
         Write-Ok '已检测到本机 admin-key（可管理账号启停；内容不输出）'
     } else {
         Write-Info '当前为只读检测模式（未配置 admin-key，如需启停管理可加 -SetupAdminKeyHelp 查看说明）'
@@ -431,7 +441,7 @@ Start-Sleep -Seconds 2
 Write-Host ''
 $verifyCode = Invoke-Verify -Cli $cli -BunPath $bun -CfgDir $ConfigDir -CheckPort $Port
 if ($verifyCode -eq 0) {
-    Write-Ok '安装并核验成功！请打开 Magpie 侧边栏中的「模型指纹批检」页面开始检测。'
+    Write-Ok '安装并核验成功！请打开 Magpie 侧边栏中的「Magpie Dubias」页面开始检测。'
     exit 0
 } else {
     Write-Warn "安装步骤已执行，但核验返回码 $verifyCode，请检查上方输出日志。"

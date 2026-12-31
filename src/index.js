@@ -33,9 +33,9 @@ function matchesToken(presented, expected) {
 function readPackageVersion() {
   try {
     const pkgPath = fileURLToPath(new URL('../package.json', import.meta.url));
-    return JSON.parse(readFileSync(pkgPath, 'utf8')).version || '1.0.0';
+    return JSON.parse(readFileSync(pkgPath, 'utf8')).version || '2.0.0';
   } catch {
-    return '1.0.0';
+    return '2.0.0';
   }
 }
 
@@ -94,7 +94,7 @@ export function createRequestHandler({ getPort, scanner, webDir, pageToken }) {
           ...headers,
           ...cors,
           'Access-Control-Allow-Methods': 'POST',
-          'Access-Control-Allow-Headers': 'Content-Type, X-ModelDial-Page',
+          'Access-Control-Allow-Headers': 'Content-Type, X-Magpie-Dubias-Page',
         },
       });
     }
@@ -104,7 +104,7 @@ export function createRequestHandler({ getPort, scanner, webDir, pageToken }) {
       if (fromOrigin !== null && fromOrigin !== 'null' && fromOrigin !== origin) {
         return json({ error: 'forbidden' }, 403);
       }
-      if (!matchesToken(request.headers.get('x-modeldial-page'), pageToken)) {
+      if (!matchesToken(request.headers.get('x-magpie-dubias-page'), pageToken)) {
         return json({ error: 'page_expired' }, 403);
       }
       if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
@@ -300,16 +300,19 @@ async function loadDefaultEngines(dataDir) {
   return mod;
 }
 
-function readAdminKey(dataDir) {
-  const envKey = process.env.MAGPIE_MODELDIAL_ADMIN_KEY;
+function readAdminKey(dataDir, legacyDir = null) {
+  const envKey = process.env.MAGPIE_DUBIAS_ADMIN_KEY || process.env.MAGPIE_MODELDIAL_ADMIN_KEY;
   if (typeof envKey === 'string' && envKey.trim()) return envKey.trim();
-  if (!dataDir) return null;
-  try {
-    const raw = readPrivateFile(join(dataDir, 'admin-key'), 1024);
-    return raw ? raw.trim() : null;
-  } catch {
-    return null;
+  for (const dir of [dataDir, legacyDir]) {
+    if (!dir) continue;
+    try {
+      const raw = readPrivateFile(join(dir, 'admin-key'), 1024);
+      if (raw && raw.trim()) return raw.trim();
+    } catch {
+      // Ignore unreadable fallback path.
+    }
   }
+  return null;
 }
 
 function ensureIdentitySecret(dataDir) {
@@ -355,14 +358,15 @@ export async function startStandalone({
   }
   if (!resolvedGwUrl) resolvedGwUrl = '127.0.0.1:3425';
 
-  const resolvedDataDir = dataDir !== undefined ? dataDir : dbPath === ':memory:' ? '' : join(directory, 'modeldial-detector');
+  const resolvedDataDir = dataDir !== undefined ? dataDir : dbPath === ':memory:' ? '' : join(directory, 'magpie-dubias');
+  const legacyDataDir = dataDir === undefined && dbPath !== ':memory:' ? join(directory, 'modeldial-detector') : null;
   if (resolvedDataDir) {
     mkdirSync(resolvedDataDir, { recursive: true, mode: 0o700 });
     chmodPrivate(resolvedDataDir, 0o700);
   }
 
   const secret = ensureIdentitySecret(resolvedDataDir);
-  const resolvedAdminKey = adminKey !== undefined ? adminKey : readAdminKey(resolvedDataDir);
+  const resolvedAdminKey = adminKey !== undefined ? adminKey : readAdminKey(resolvedDataDir, legacyDataDir);
   const store = createStore(dbPath ?? join(resolvedDataDir, 'history.sqlite'));
   const gateway = createGateway({
     url: resolvedGwUrl,

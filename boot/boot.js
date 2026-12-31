@@ -3,7 +3,7 @@ const retry = document.querySelector('#retry');
 retry.onclick = () => location.reload();
 
 function unavailable() {
-  status.textContent = '暂时无法连接 Dubias 模型指纹批检服务（默认端口 45678）。请确认插件已启用后点击重试。';
+  status.textContent = '暂时无法连接 Magpie Dubias 服务（默认端口 45678）。请确认插件已启用后点击重试。';
   retry.hidden = false;
 }
 
@@ -19,7 +19,7 @@ async function connect() {
   const saved = await window.magpie?.options?.get?.();
   const customPort = Number(saved?.port);
   const port = Number.isInteger(customPort) && customPort >= 1024 && customPort <= 65535 ? customPort : 45678;
-  status.textContent = `正在连接本机模型指纹批检服务 (127.0.0.1:${port})…`;
+  status.textContent = `正在连接本机 Magpie Dubias 服务 (127.0.0.1:${port})…`;
   location.replace(`http://127.0.0.1:${port}/`);
 }
 

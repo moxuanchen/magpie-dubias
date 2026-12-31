@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="modeldial-page" content="__PAGE_KEY__">
-  <title>Dubias 模型指纹批检</title>
+  <meta name="magpie-dubias-page" content="__PAGE_KEY__">
+  <title>Magpie Dubias — 模型指纹批检</title>
   <link rel="stylesheet" href="palette.css">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
@@ -18,7 +18,7 @@
     <header class="card header-card">
       <div class="header-main">
         <div class="brand-row">
-          <h1>模型指纹批检</h1>
+          <h1>Magpie Dubias</h1>
           <div class="status-dots" role="group" aria-label="连接与权限状态">
             <span id="connectionBadge" class="status-badge" data-status="pending" hidden>连接中</span>
             <span id="gatewayBadge" class="status-badge" data-status="pending">连接中</span>
@@ -548,7 +548,7 @@
           <h3>管理权限（Admin Key）</h3>
           <span id="settingsAdminPill" class="pill" data-status="review">只读模式</span>
         </div>
-        <p class="muted">写入 <code id="adminKeyPathHint">~/.config/magpie/modeldial-detector/admin-key</code> 或设置环境变量 <code>MAGPIE_MODELDIAL_ADMIN_KEY</code> 即可开启启停管理。</p>
+        <p class="muted">写入 <code id="adminKeyPathHint">~/.config/magpie/magpie-dubias/admin-key</code> 或设置环境变量 <code>MAGPIE_DUBIAS_ADMIN_KEY</code> 即可开启启停管理。</p>
         <div>
           <button id="copyAdminKeyHintBtn" class="compact-btn" type="button">复制路径提示</button>
         </div>

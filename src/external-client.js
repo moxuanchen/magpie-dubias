@@ -1338,7 +1338,7 @@ export function createExternalClient({
     const extraHeaders = sanitizeHeaders(headers, { allowAuth: false });
     const baseReqHeaders = {
       'Content-Type': 'application/json',
-      'User-Agent': 'Magpie-ModelDial-Detector',
+      'User-Agent': 'Magpie-Dubias',
       ...extraHeaders,
     };
 
@@ -1590,7 +1590,7 @@ export function createExternalClient({
     for (const proto of attempts) {
       const reqHeaders = {
         Accept: 'application/json',
-        'User-Agent': 'Magpie-ModelDial-Detector',
+        'User-Agent': 'Magpie-Dubias',
         ...extra,
       };
       if (proto === 'anthropic_messages') {

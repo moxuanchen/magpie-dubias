@@ -1,11 +1,11 @@
-# Dubias 模型指纹批检（Magpie 插件）
+# Magpie Dubias
 
-> **English Summary**: Zero-dependency **Dubias** LLM fingerprint batch detector (89+ models, WebAssembly Top-4 shortlist rerank, and optional Bayesian open-set Tokenizer Probe) for [Magpie](https://usemagpie.ai). Supports batch detection across Magpie subscription/API accounts, external OpenAI/Anthropic relays, and keyless manual blind checks — with auto-syncing banks, rate-limit/quota auto-skip, and safe native Magpie account alias sync. Runs natively on **Windows / macOS / Linux** under both **Magpie Bun** and **Node.js ≥ 22**.
+> **English Summary**: Maintained by **moxuanchen**. Zero-dependency **Dubias** single-engine LLM fingerprint batch detector (89+ models, WebAssembly Top-4 shortlist rerank, and optional Bayesian open-set Tokenizer Probe) with a **FlClash-aligned Liquid Glass UI** for [Magpie](https://usemagpie.ai). Supports batch detection across Magpie subscription/API accounts, external OpenAI/Anthropic relays, and keyless manual blind checks — with auto-syncing banks, rate-limit/quota auto-skip, and safe native Magpie account alias sync. Runs natively on **Windows / macOS / Linux** under both **Magpie Bun** and **Node.js ≥ 22**.
 >
 > **Quick Install**: `magpie plugin add github:moxuanchen/magpie-dubias`  
 > **Share Link**: [`https://usemagpie.ai/p/github/moxuanchen/magpie-dubias`](https://usemagpie.ai/p/github/moxuanchen/magpie-dubias)
 
-面向本地 **Magpie** 网关的零依赖 **Dubias** 单引擎模型指纹批检插件，原生兼容 **Windows / macOS / Linux** 与 **Magpie 内置 Bun / Node.js ≥ 22**。支持 **Magpie 多供应商账号批检**、**外部 API / 中转站实测** 与 **免 Key 手动盲测**，默认服务端口 `45678`（可在 Magpie 插件选项中自定义）。
+由 **moxuanchen** 维护的零依赖 **Dubias** 单引擎模型指纹批检 Magpie 插件（`v2.0.0`），采用对齐 **FlClash** 的液态玻璃工作台设计，原生兼容 **Windows / macOS / Linux** 与 **Magpie 内置 Bun / Node.js ≥ 22**。支持 **Magpie 多供应商账号批检**、**外部 API / 中转站实测** 与 **免 Key 手动盲测**，默认服务端口 `45678`（可在 Magpie 插件选项中自定义）。
 
 ---
 
@@ -24,7 +24,7 @@ magpie plugin add github:moxuanchen/magpie-dubias
 - 网页引导页：[`https://usemagpie.ai/p/github/moxuanchen/magpie-dubias`](https://usemagpie.ai/p/github/moxuanchen/magpie-dubias)
 - 协议直达：`magpie://plugin?name=github:moxuanchen/magpie-dubias`
 
-安装并启用后，在 Magpie 界面侧边栏打开 **「模型指纹批检」** 即可使用。
+安装并启用后，在 Magpie 界面侧边栏打开 **「Magpie Dubias」** 即可使用。
 
 ### 方式二：从本地克隆安装（开发 / 离线部署）
 
@@ -77,6 +77,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-magpie.ps1 -Uninstall
   - **自动备注（绝不覆盖手动备注）**与 **Magpie 原生账号卡片别名同步（默认开启）**：通过官方 CLI（`magpie accounts alias`）安全将检测结论同步至 Magpie 账号卡片，支持一键还原。
   - **极简主屏与渐进披露**：精简 6 列主表；Dubias Top-5 得分、Tokenizer 与路由 Trace 收纳于「详情」侧栏，高级配置统一收纳于顶栏弹窗。
 
+- **FlClash 视觉与液态玻璃工作台**
+  - **8 主色 × 4 风格 + OLED 纯黑**：默认 **FlClash Blue · Vivid**（浅色 `#007AFF` / 深色 `#2F83FF`），在「设置 → 外观与液态玻璃」中支持切换 8 种主色、4 种配色风格（鲜明 / 轻染 / 柔和 / 单色）、自动/浅色/深色与纯黑 OLED 模式。
+  - **三档液态玻璃渲染（关闭 / 标准 / 极致）**：默认 `ultra` 极致档，结合 **WebGL 环境焦散着色器** 与 **SVG 超椭圆斜角法线贴图折射/RGB 色散滤镜**（页面隐藏、减弱动态效果或非 `ultra` 档位自动暂停渲染）。
+  - **灵动交互控件**：锚定液态玻璃下拉菜单（支持弹窗 Top-Layer 挂载、自动防裁切翻转与完整键盘导航）、悬浮透镜标签栏（`#workTabsLens`）与弹簧按压反馈。
+
 - **汇报导出与定时巡检**
   - 顶栏一键 **「复制汇报」**（Markdown），或在 **「导出 / 对比」** 弹窗复制纯文本、下载 **JSON / CSV**（防公式注入 + 强制脱敏）并自动对比上一已完成批次。
   - 支持北京时间（`UTC+8`）5 字段 Cron 定时巡检与 SQLite 历史持久化。
@@ -90,14 +95,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-magpie.ps1 -Uninstall
 如需在页面内执行 **启用 / 仅启用 / 屏蔽 / 恢复** 等 Magpie 账号操作，可创建一把仅限本机访问的管理密钥：
 
 ```bash
-magpie gateway-key add modeldial-detector
+magpie gateway-key add magpie-dubias
 magpie gateway-key admin <新密钥ID> local
 ```
 
-随后将密钥纯文本写入对应路径（或设置环境变量 `MAGPIE_MODELDIAL_ADMIN_KEY`）：
+随后将密钥纯文本写入对应路径（或设置环境变量 `MAGPIE_DUBIAS_ADMIN_KEY`，兼容旧变量 `MAGPIE_MODELDIAL_ADMIN_KEY`）：
 
-- **macOS / Linux**：`~/.config/magpie/modeldial-detector/admin-key`
-- **Windows**：`%USERPROFILE%\.config\magpie\modeldial-detector\admin-key`
+- **macOS / Linux**：`~/.config/magpie/magpie-dubias/admin-key`
+- **Windows**：`%USERPROFILE%\.config\magpie\magpie-dubias\admin-key`
 
 插件检测到有效密钥后会自动切换为「可管理」状态。
 
@@ -151,8 +156,8 @@ bun test test
 
 ## 安全、隐私与免责声明
 
-- **仅限回环监听**：服务严格绑定 `127.0.0.1`，校验 `Host`、`Origin`、43 位随机页面令牌（`X-ModelDial-Page`）与严格 CSP（零外链 CDN、零 `unsafe-inline`、零 `innerHTML`）。详见 [`SECURITY.md`](SECURITY.md)。
-- **外部 API Key 保护**：未勾选「本地保存 Key」时，临时密钥仅驻留内存并在任务结束时清除，绝不写入 SQLite、日志或任何磁盘文件；勾选本地保存后独立写入私有密钥文件 `modeldial-detector/external-keys.json`（POSIX `0600`），接口仅展示脱敏掩码。
+- **仅限回环监听**：服务严格绑定 `127.0.0.1`，校验 `Host`、`Origin`、43 位随机页面令牌（`X-Magpie-Dubias-Page`）与严格 CSP（零外链 CDN、零 `unsafe-inline`、零 `innerHTML`）。详见 [`SECURITY.md`](SECURITY.md)。
+- **外部 API Key 保护**：未勾选「本地保存 Key」时，临时密钥仅驻留内存并在任务结束时清除，绝不写入 SQLite、日志或任何磁盘文件；勾选本地保存后独立写入私有密钥文件 `magpie-dubias/external-keys.json`（POSIX `0600`），接口仅展示脱敏掩码。
 - **汇报零密钥泄露**：所有 Markdown / 纯文本 / JSON / CSV 导出均经过密钥脱敏清洗，并支持一键开启账号名脱敏。
 - **免责声明**：模型指纹检测基于统计概率特征与词表探针推断，结果仅供自查与技术排查参考，不构成对任何服务商的绝对定性结论；检测过程会消耗少量 API 请求与 Token，请在遵守各服务商使用条款的前提下合理控制频率。
 
@@ -165,7 +170,7 @@ magpie-dubias/
 ├── package.json                 # Magpie 页面插件清单与市场元数据
 ├── LICENSE                      # 标准 MIT License
 ├── SECURITY.md                  # 安全架构与漏洞反馈说明
-├── boot/                        # Magpie 沙箱桥接引导页
+├── boot/                        # Magpie 沙箱桥接引导页（含 boot.css）
 ├── src/
 │   ├── index.js                 # 双运行时 HTTP 服务（Bun.serve / node:http）与插件入口
 │   ├── gateway.js               # Magpie 网关客户端（账号、配额、Trace 路由核验、Admin）
@@ -176,7 +181,11 @@ magpie-dubias/
 │   ├── report.js                # 多格式脱敏汇报与批次对比
 │   ├── cron.js                  # 北京时间（UTC+8）Cron 解析与槽位计算
 │   └── engines/                 # Dubias 引擎封装、裁决合成与指纹库热更新器
-├── web/                         # 零依赖纯原生前端工作台与诊断弹窗
+├── web/                         # 零依赖纯原生前端工作台（FlClash 视觉与液态玻璃）
+│   ├── palette.css              # FlClash 8 主色 × 4 风格与四级表面配色系统
+│   ├── liquid-glass.js          # WebGL 环境焦散着色器、SVG 折射色散与外观控制器
+│   ├── fl-dropdown.js           # 锚定液态玻璃下拉菜单（Top-Layer 与防裁切翻转）
+│   └── ...                      # index.html / style.css / app.js / detail-modal.js / report-view.js
 ├── vendor/                      # Dubias 离线压缩指纹库、WASM 重排内核与 MIT 归属声明
 ├── scripts/
 │   ├── install-magpie.ps1       # Windows 本地安装、只读核验与卸载脚本
@@ -189,6 +198,8 @@ magpie-dubias/
 
 ## 致谢与许可
 
-本插件以 **MIT License** 开源（详见 [`LICENSE`](LICENSE)），集成并完整保留上游项目的 MIT 许可与版权归属（详见 [`vendor/NOTICE.txt`](vendor/NOTICE.txt)）：
+本插件由 **moxuanchen** 维护，以 **MIT License** 开源（详见 [`LICENSE`](LICENSE)），集成并完整保留上游项目的 MIT 许可与版权归属（详见 [`vendor/NOTICE.txt`](vendor/NOTICE.txt)）：
 
-- **Ikaleio/dubias** (`https://github.com/Ikaleio/dubias`)
+- **Ikaleio/dubias** (`https://github.com/Ikaleio/dubias`) — Dubias 指纹引擎、评分算法与分词探针库
+- **FlClash** (`https://github.com/chen08209/FlClash`) — 视觉语言、表面色阶与液态玻璃设计参考
+- **q864240614-jpg/magpie-plugin-modeldial-detector** (`https://github.com/q864240614-jpg/magpie-plugin-modeldial-detector`) — 原始 Magpie 插件基础

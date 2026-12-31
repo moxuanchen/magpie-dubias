@@ -1043,7 +1043,7 @@ test('external-client.js: SSE streaming on openai_chat, openai_responses, anthro
 // ============================================================================
 
 test('scanner.js per-round retry: retries timeout & short-int replies cleanly, NEVER retries 429 rate_limited and triggers immediate skipped', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'modeldial-retry-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'magpie-dubias-retry-'));
   const targetAccount = makeMagpieTarget();
 
   try {
@@ -1269,7 +1269,7 @@ test('scanner.js per-round retry: retries timeout & short-int replies cleanly, N
 // ============================================================================
 
 test('scanner.js concurrent rounds: 3-round dubias runs in parallel (peakInFlight >= 2) and keeps roundTelemetry ordered [1, 2, 3]', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'modeldial-conc-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'magpie-dubias-conc-'));
   const targetAccount = makeMagpieTarget();
 
   try {
@@ -1437,7 +1437,7 @@ test('scanner.js concurrent rounds: 3-round dubias runs in parallel (peakInFligh
 // ============================================================================
 
 test('scanner.js graceful partial-round scoring: Round 1 & 2 succeed (310 ints), Round 3 times out on both attempts -> scored cleanly with partialRounds & 2/3 轮有效', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'modeldial-partial-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'magpie-dubias-partial-'));
   const targetAccount = makeMagpieTarget();
 
   try {

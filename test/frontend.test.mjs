@@ -17,7 +17,7 @@ const webDir = join(pluginRoot, 'web');
 const bootDir = join(pluginRoot, 'boot');
 const srcDir = join(pluginRoot, 'src');
 
-function makeTempDir(prefix = 'modeldial-fe-') {
+function makeTempDir(prefix = 'magpie-dubias-fe-') {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
@@ -76,8 +76,8 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
     assert.match(indexRes.headers.get('content-type') || '', /text\/html/i);
     const html = await indexRes.text();
     assert.equal(html.includes('__PAGE_KEY__'), false, '__PAGE_KEY__ placeholder must be replaced');
-    const metaMatch = /<meta\s+name="modeldial-page"\s+content="([a-z0-9_-]{43})"/i.exec(html);
-    assert.ok(metaMatch, 'Injected <meta name="modeldial-page"> token must be 43-char base64url');
+    const metaMatch = /<meta\s+name="magpie-dubias-page"\s+content="([a-z0-9_-]{43})"/i.exec(html);
+    assert.ok(metaMatch, 'Injected <meta name="magpie-dubias-page"> token must be 43-char base64url');
     const injectedToken = metaMatch[1];
     assert.equal(injectedToken, inst.pageToken);
 
@@ -136,7 +136,7 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
     });
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers['access-control-allow-origin'], 'null');
-    assert.match(preflight.headers['access-control-allow-headers'] || '', /X-ModelDial-Page/i);
+    assert.match(preflight.headers['access-control-allow-headers'] || '', /X-Magpie-Dubias-Page/i);
 
     // 7. Page token & Origin & Content-Type enforcement on /v1/page
     const noToken = await fetch(`${inst.url}/v1/page`, {
@@ -149,7 +149,7 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
 
     const badToken = await fetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': 'a'.repeat(43) },
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': 'a'.repeat(43) },
       body: JSON.stringify({ op: 'state' }),
     });
     assert.equal(badToken.status, 403);
@@ -162,7 +162,7 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
         Host: `127.0.0.1:${inst.port}`,
         Origin: 'https://evil.example',
         'Content-Type': 'application/json',
-        'X-ModelDial-Page': injectedToken,
+        'X-Magpie-Dubias-Page': injectedToken,
       },
       body: JSON.stringify({ op: 'state' }),
     });
@@ -170,7 +170,7 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
 
     const badCt = await fetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'text/plain', 'X-ModelDial-Page': injectedToken },
+      headers: { 'Content-Type': 'text/plain', 'X-Magpie-Dubias-Page': injectedToken },
       body: JSON.stringify({ op: 'state' }),
     });
     assert.equal(badCt.status, 415);
@@ -178,7 +178,7 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
     // 8. Valid /v1/page round-trip (`state` & `preview`) against mock gateway
     const okState = await fetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': injectedToken },
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': injectedToken },
       body: JSON.stringify({ op: 'state' }),
     });
     assert.equal(okState.status, 200);
@@ -191,7 +191,7 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
 
     const okPreview = await fetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': injectedToken },
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': injectedToken },
       body: JSON.stringify({ op: 'preview', provider: 'codex' }),
     });
     assert.equal(okPreview.status, 200);
@@ -202,7 +202,7 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
     // 9. Real-engine round-trip: manualChallenge -> manualScore -> exportReport (Dubias single engine)
     const chRes = await fetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': injectedToken },
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': injectedToken },
       body: JSON.stringify({ op: 'manualChallenge', engineMode: 'dubias', protocol: 'multilingual3' }),
     });
     assert.equal(chRes.status, 200);
@@ -214,7 +214,7 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
     const reply300 = seed => Array.from({ length: 300 }, (_, i) => (i % 2 === 0 ? lowPool[((i + seed) * 3) % lowPool.length] : highPool[((i + seed) * 5) % highPool.length])).join(', ');
     const scRes = await fetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': injectedToken },
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': injectedToken },
       body: JSON.stringify({
         op: 'manualScore',
         label: 'Real Engine Smoke',
@@ -239,7 +239,7 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
     assert.equal(JSON.stringify(scJson.report).includes('[object Object]'), false);
     const repRes = await fetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': injectedToken },
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': injectedToken },
       body: JSON.stringify({ op: 'exportReport', runId: scJson.runId, format: 'all' }),
     });
     assert.equal(repRes.status, 200);
@@ -501,7 +501,7 @@ async function waitUntil(predicate, timeoutMs = 4000, stepMs = 15) {
 }
 
 test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & active-batch progressive disclosure', async () => {
-  const dataDir = makeTempDir('modeldial-fe-dom-');
+  const dataDir = makeTempDir('magpie-dubias-fe-dom-');
   const lowPool = [7, 14, 19, 27, 37, 42, 52, 64, 73, 83, 88, 95, 119, 128, 137, 146];
   const highPool = [204, 213, 231, 247, 268, 279, 289, 294, 305, 312, 319, 333, 341, 349];
   const sample128 = Array.from({ length: 300 }, (_, i) => (
@@ -756,7 +756,7 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
     // Set staggerMs=0 so the 2-account mock scan completes instantaneously
     const setRes = await origFetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': inst.pageToken },
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': inst.pageToken },
       body: JSON.stringify({ op: 'settings', concurrency: 4, staggerMs: 0 }),
     });
     assert.equal(setRes.status, 200);
@@ -764,7 +764,7 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
     // Run a single-model scan via /v1/page so a real Magpie batch exists
     const startRes = await origFetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': inst.pageToken },
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': inst.pageToken },
       body: JSON.stringify({
         op: 'start',
         mode: 'normal',
@@ -784,7 +784,7 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
     while (Date.now() < deadline) {
       const st = await origFetch(`${inst.url}/v1/page`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': inst.pageToken },
+        headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': inst.pageToken },
         body: JSON.stringify({ op: 'state' }),
       }).then(r => r.json());
       if (!st.active && st.history?.[0]?.id === runId && st.history[0].status === 'completed') {
@@ -863,7 +863,7 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
 });
 
 test('Magpie Native Alias Sync UI (MiniDOM): settings controls, baseLabel dedup, noteDialog sync/revert, batch notes toast, and confirmClearAliasesDialog', async () => {
-  const dataDir = makeTempDir('modeldial-fe-alias-');
+  const dataDir = makeTempDir('magpie-dubias-fe-alias-');
   const lowPool = [7, 14, 19, 27, 37, 42, 52, 64, 73, 83, 88, 95, 119, 128, 137, 146];
   const highPool = [204, 213, 231, 247, 268, 279, 289, 294, 305, 312, 319, 333, 341, 349];
   const sample128 = Array.from({ length: 300 }, (_, i) => (
@@ -1003,12 +1003,12 @@ test('Magpie Native Alias Sync UI (MiniDOM): settings controls, baseLabel dedup,
     // 2. Run a mock scan (staggerMs=0) so both subscription accounts auto-sync to Magpie aliases
     await origFetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': inst.pageToken },
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': inst.pageToken },
       body: JSON.stringify({ op: 'settings', concurrency: 4, staggerMs: 0 }),
     });
     const startRes = await origFetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': inst.pageToken },
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': inst.pageToken },
       body: JSON.stringify({
         op: 'start',
         provider: 'codex',
@@ -1022,7 +1022,7 @@ test('Magpie Native Alias Sync UI (MiniDOM): settings controls, baseLabel dedup,
     while (Date.now() < deadline) {
       const st = await origFetch(`${inst.url}/v1/page`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': inst.pageToken },
+        headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': inst.pageToken },
         body: JSON.stringify({ op: 'state' }),
       }).then(r => r.json());
       if (!st.active && st.history?.[0]?.id === startRes.runId && st.history[0].status === 'completed') break;
@@ -1131,7 +1131,7 @@ test('Magpie Native Alias Sync UI (MiniDOM): settings controls, baseLabel dedup,
     await waitUntil(() => byId('toastRegion').textContent.includes('设置已保存'));
     const stAfterOff = await origFetch(`${inst.url}/v1/page`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-ModelDial-Page': inst.pageToken },
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': inst.pageToken },
       body: JSON.stringify({ op: 'state' }),
     }).then(r => r.json());
     assert.equal(stAfterOff.settings.syncMagpieAlias, false, 'Saving #syncMagpieAlias unchecked must persist syncMagpieAlias: false');

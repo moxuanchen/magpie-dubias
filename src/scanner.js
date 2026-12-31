@@ -315,7 +315,7 @@ export function createScanner({
   aliasSyncer = createMagpieAliasSyncer(),
   dataDir = '',
   adminKeyPath = null,
-  pluginVersion = '1.0.1',
+  pluginVersion = '2.0.0',
   gatewayVersion = null,
   now = Date.now,
   sleep = defaultSleep,

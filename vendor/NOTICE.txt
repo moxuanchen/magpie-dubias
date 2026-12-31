@@ -1,4 +1,4 @@
-Magpie Plugin: Dubias Detector
+Magpie Dubias (https://github.com/moxuanchen/magpie-dubias)
 Third-Party Notices and Upstream Attribution
 
 This plugin integrates the reference fingerprint engine, scoring algorithms,
