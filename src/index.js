@@ -33,9 +33,9 @@ function matchesToken(presented, expected) {
 function readPackageVersion() {
   try {
     const pkgPath = fileURLToPath(new URL('../package.json', import.meta.url));
-    return JSON.parse(readFileSync(pkgPath, 'utf8')).version || '2.1.0';
+    return JSON.parse(readFileSync(pkgPath, 'utf8')).version || '2.2.0';
   } catch {
-    return '2.1.0';
+    return '2.2.0';
   }
 }
 

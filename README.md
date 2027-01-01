@@ -5,7 +5,7 @@
 > **Quick Install**: `magpie plugin add github:moxuanchen/magpie-dubias`  
 > **Share Link**: [`https://usemagpie.ai/p/github/moxuanchen/magpie-dubias`](https://usemagpie.ai/p/github/moxuanchen/magpie-dubias)
 
-由 **moxuanchen** 维护的零依赖 **Dubias** 单引擎模型指纹批检 Magpie 插件（`v2.1.0`），采用对齐 **FlClash** 的液态玻璃工作台设计，原生兼容 **Windows / macOS / Linux** 与 **Magpie 内置 Bun / Node.js ≥ 22**。支持 **Magpie 多供应商账号批检**、**外部 API / 中转站实测** 与 **免 Key 手动盲测**，默认服务端口 `45678`（可在 Magpie 插件选项中自定义）。
+由 **moxuanchen** 维护的零依赖 **Dubias** 单引擎模型指纹批检 Magpie 插件（`v2.2.0`），采用对齐 **FlClash** 的液态玻璃工作台设计，原生兼容 **Windows / macOS / Linux** 与 **Magpie 内置 Bun / Node.js ≥ 22**。支持 **Magpie 多供应商账号批检**、**外部 API / 中转站实测** 与 **免 Key 手动盲测**，默认服务端口 `45678`（可在 Magpie 插件选项中自定义）。
 
 ---
 
