@@ -206,19 +206,6 @@ initDropdowns(document);
 
 function syncAppearanceUi() {
   const st = appearance.getState();
-  for (const btn of el('liquidGlassModes').querySelectorAll('button[role="radio"]')) {
-    btn.setAttribute('aria-checked', String(btn.dataset.glass === st.liquidGlass));
-  }
-  for (const btn of el('themeModeGroup').querySelectorAll('button[role="radio"]')) {
-    btn.setAttribute('aria-checked', String(btn.dataset.themeMode === st.themeMode));
-  }
-  for (const btn of el('accentSwatches').querySelectorAll('button[role="radio"]')) {
-    btn.setAttribute('aria-checked', String(btn.dataset.accent === st.accent));
-  }
-  for (const btn of el('colorStyleGroup').querySelectorAll('button[role="radio"]')) {
-    btn.setAttribute('aria-checked', String(btn.dataset.colorStyle === st.style));
-  }
-  el('pureBlackToggle').checked = Boolean(st.pureBlack);
   const themeBtn = el('themeToggle');
   themeBtn.dataset.themeMode = st.themeMode || 'auto';
   const modeLabel = st.themeMode === 'light' ? '浅色' : st.themeMode === 'dark' ? '深色' : '自动';
@@ -230,40 +217,6 @@ syncAppearanceUi();
 
 el('themeToggle').addEventListener('click', () => {
   appearance.cycleThemeMode();
-  syncAppearanceUi();
-});
-
-el('liquidGlassModes').addEventListener('click', event => {
-  const btn = event.target.closest('button[role="radio"]');
-  if (!btn?.dataset.glass) return;
-  appearance.setLiquidGlass(btn.dataset.glass);
-  syncAppearanceUi();
-  appearance.updateWorkTabsLens(false);
-});
-
-el('themeModeGroup').addEventListener('click', event => {
-  const btn = event.target.closest('button[role="radio"]');
-  if (!btn?.dataset.themeMode) return;
-  appearance.setThemeMode(btn.dataset.themeMode);
-  syncAppearanceUi();
-});
-
-el('accentSwatches').addEventListener('click', event => {
-  const btn = event.target.closest('button[role="radio"]');
-  if (!btn?.dataset.accent) return;
-  appearance.setAccent(btn.dataset.accent);
-  syncAppearanceUi();
-});
-
-el('colorStyleGroup').addEventListener('click', event => {
-  const btn = event.target.closest('button[role="radio"]');
-  if (!btn?.dataset.colorStyle) return;
-  appearance.setStyle(btn.dataset.colorStyle);
-  syncAppearanceUi();
-});
-
-el('pureBlackToggle').addEventListener('change', () => {
-  appearance.setPureBlack(el('pureBlackToggle').checked);
   syncAppearanceUi();
 });
 
@@ -419,7 +372,6 @@ function setSettingsTab(tab) {
     btn.tabIndex = selected ? 0 : -1;
   }
   el('settingsPaneGeneral').hidden = tab !== 'general';
-  el('settingsPaneAppearance').hidden = tab !== 'appearance';
   el('settingsPaneSchedule').hidden = tab !== 'schedule';
   el('settingsPaneMaintenance').hidden = tab !== 'maintenance';
   const dlgBody = el('settingsDialog').querySelector?.('.modal-body');

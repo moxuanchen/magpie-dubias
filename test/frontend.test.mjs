@@ -389,7 +389,6 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
     'singleResultHero',
     'settingsTabs',
     'settingsPaneGeneral',
-    'settingsPaneAppearance',
     'settingsPaneSchedule',
     'settingsPaneMaintenance',
   ]) {
@@ -468,11 +467,6 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
     'applyClearAliasesBtn',
     'lgBackdropCanvas',
     'workTabsLens',
-    'liquidGlassModes',
-    'themeModeGroup',
-    'accentSwatches',
-    'colorStyleGroup',
-    'pureBlackToggle',
   ]) {
     assert.ok(htmlIds.has(aliasId), `Magpie alias UI control #${aliasId} missing from web/index.html`);
   }
@@ -694,28 +688,14 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
       byId('startScanBtn').disabled === false
     ));
 
-    // 1. Initial load: FlClash Blue · Vivid + Ultra liquid glass defaults + decluttered Step 1/2/3
+    // 1. Initial load: FlClash Blue · Vivid + Ultra liquid glass defaults (appearance settings UI removed)
     assert.equal(document.documentElement.dataset.accent, 'blue', 'Default accent must be FlClash blue');
     assert.equal(document.documentElement.dataset.style, 'vivid', 'Default color style must be vivid');
     assert.equal(document.documentElement.dataset.liquidGlass, 'ultra', 'Default liquid glass mode must be ultra');
     assert.equal(byId('connectionBadge').hidden, true, 'Redundant #connectionBadge hidden when connected');
+    assert.equal(byId('liquidGlassModes'), null, 'Appearance settings controls must be removed');
+    assert.equal(byId('accentSwatches'), null, 'Accent swatch controls must be removed');
 
-    // Verify switching glass mode & accent updates dataset and localStorage cleanly
-    const stdBtn = byId('liquidGlassModes').querySelectorAll('button').find(b => b.dataset.glass === 'standard');
-    assert.ok(stdBtn, 'Standard liquid glass button must exist');
-    stdBtn.click();
-    assert.equal(document.documentElement.dataset.liquidGlass, 'standard');
-    assert.equal(storageMap.get('magpie_dubias_glass'), 'standard');
-
-    const purpleBtn = byId('accentSwatches').querySelectorAll('button').find(b => b.dataset.accent === 'purple');
-    assert.ok(purpleBtn, 'Purple swatch button must exist');
-    purpleBtn.click();
-    assert.equal(document.documentElement.dataset.accent, 'purple');
-    assert.equal(storageMap.get('magpie_dubias_accent'), 'purple');
-
-    // Restore defaults for rest of test
-    byId('liquidGlassModes').querySelectorAll('button').find(b => b.dataset.glass === 'ultra').click();
-    byId('accentSwatches').querySelectorAll('button').find(b => b.dataset.accent === 'blue').click();
     assert.equal(byId('gatewayBadge').hidden, false, '#gatewayBadge visible when connected');
     assert.equal(byId('gatewayBadge').textContent, '已连接');
     assert.equal(byId('settingsAdminPill').textContent, '只读检测模式');

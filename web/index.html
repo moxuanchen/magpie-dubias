@@ -401,7 +401,6 @@
 
     <div class="modal-tabs" id="settingsTabs" role="tablist" aria-label="设置分类">
       <button type="button" role="tab" class="modal-tab" data-settings-tab="general" aria-selected="true">常规与检测</button>
-      <button type="button" role="tab" class="modal-tab" data-settings-tab="appearance" aria-selected="false">外观</button>
       <button type="button" role="tab" class="modal-tab" data-settings-tab="schedule" aria-selected="false">定时与库</button>
       <button type="button" role="tab" class="modal-tab" data-settings-tab="maintenance" aria-selected="false">汇报与维护</button>
     </div>
@@ -480,58 +479,7 @@
         </section>
       </div>
 
-      <!-- Settings Tab 2: Appearance & Liquid Glass -->
-      <div id="settingsPaneAppearance" class="settings-pane" hidden>
-        <section class="detail-section">
-          <h3>外观与液态玻璃</h3>
-          <div class="appearance-grid">
-            <div class="appearance-row">
-              <span class="appearance-label">液态玻璃</span>
-              <div id="liquidGlassModes" class="segmented" role="radiogroup" aria-label="液态玻璃模式">
-                <button type="button" role="radio" data-glass="none" aria-checked="false">关闭</button>
-                <button type="button" role="radio" data-glass="standard" aria-checked="false">标准</button>
-                <button type="button" role="radio" data-glass="ultra" aria-checked="true">极致</button>
-              </div>
-            </div>
-            <div class="appearance-row">
-              <span class="appearance-label">主题明暗</span>
-              <div id="themeModeGroup" class="segmented" role="radiogroup" aria-label="主题明暗">
-                <button type="button" role="radio" data-theme-mode="auto" aria-checked="true">自动</button>
-                <button type="button" role="radio" data-theme-mode="light" aria-checked="false">浅色</button>
-                <button type="button" role="radio" data-theme-mode="dark" aria-checked="false">深色</button>
-              </div>
-            </div>
-            <div class="appearance-row">
-              <span class="appearance-label">主题主色</span>
-              <div id="accentSwatches" class="swatch-row" role="radiogroup" aria-label="主题主色">
-                <button type="button" role="radio" class="swatch-btn" data-accent="blue" aria-checked="true" aria-label="蓝色" title="Blue"></button>
-                <button type="button" role="radio" class="swatch-btn" data-accent="vermilion" aria-checked="false" aria-label="朱红" title="Vermilion"></button>
-                <button type="button" role="radio" class="swatch-btn" data-accent="purple" aria-checked="false" aria-label="紫色" title="Purple"></button>
-                <button type="button" role="radio" class="swatch-btn" data-accent="pink" aria-checked="false" aria-label="粉红" title="Pink"></button>
-                <button type="button" role="radio" class="swatch-btn" data-accent="orange" aria-checked="false" aria-label="橙色" title="Orange"></button>
-                <button type="button" role="radio" class="swatch-btn" data-accent="yellow" aria-checked="false" aria-label="黄色" title="Yellow"></button>
-                <button type="button" role="radio" class="swatch-btn" data-accent="green" aria-checked="false" aria-label="绿色" title="Green"></button>
-                <button type="button" role="radio" class="swatch-btn" data-accent="graphite" aria-checked="false" aria-label="石墨" title="Graphite"></button>
-              </div>
-            </div>
-            <div class="appearance-row">
-              <span class="appearance-label">色彩风格</span>
-              <div id="colorStyleGroup" class="segmented" role="radiogroup" aria-label="色彩风格">
-                <button type="button" role="radio" data-color-style="vivid" aria-checked="true">鲜明</button>
-                <button type="button" role="radio" data-color-style="tinted" aria-checked="false">轻染</button>
-                <button type="button" role="radio" data-color-style="soft" aria-checked="false">柔和</button>
-                <button type="button" role="radio" data-color-style="monochrome" aria-checked="false">单色</button>
-              </div>
-            </div>
-            <label class="inline-check fl-switch">
-              <input id="pureBlackToggle" type="checkbox">
-              <span>纯黑深色模式（OLED）</span>
-            </label>
-          </div>
-        </section>
-      </div>
-
-      <!-- Settings Tab 3: Scheduled Inspection & Fingerprint Bank -->
+      <!-- Settings Tab 2: Scheduled Inspection & Fingerprint Bank -->
       <div id="settingsPaneSchedule" class="settings-pane" hidden>
         <section class="detail-section">
           <div class="detail-section-head">
@@ -599,7 +547,7 @@
         </section>
       </div>
 
-      <!-- Settings Tab 4: Reports, Batch Diff & Maintenance Tools -->
+      <!-- Settings Tab 3: Reports, Batch Diff & Maintenance Tools -->
       <div id="settingsPaneMaintenance" class="settings-pane" hidden>
         <section class="detail-section">
           <h3>快捷维护与分组</h3>

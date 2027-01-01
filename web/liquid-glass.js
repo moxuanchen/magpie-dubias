@@ -9,14 +9,6 @@
  *             Auto-pauses when hidden, reduced-motion, or mode !== 'ultra'.
  */
 
-const STORAGE_KEYS = Object.freeze({
-  theme: 'magpie_dubias_theme',
-  legacyTheme: 'modeldial_detector_theme',
-  accent: 'magpie_dubias_accent',
-  style: 'magpie_dubias_style',
-  pureBlack: 'magpie_dubias_pure_black',
-  glass: 'magpie_dubias_glass',
-});
 
 export const ACCENTS = Object.freeze([
   'blue',
@@ -38,22 +30,6 @@ const THEME_LABELS = Object.freeze({
   light: '浅色',
   dark: '深色',
 });
-
-function readStore(key) {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStore(key, val) {
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, String(val));
-  } catch {
-    // sandboxed iframe fallback
-  }
-}
 
 function svgEl(tag, attrs = {}) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -490,18 +466,15 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
   const root = document.documentElement;
   if (!root.dataset) root.dataset = {};
 
-  const savedTheme = readStore(STORAGE_KEYS.theme) || readStore(STORAGE_KEYS.legacyTheme) || 'auto';
-  const savedAccent = readStore(STORAGE_KEYS.accent) || 'blue';
-  const savedStyle = readStore(STORAGE_KEYS.style) || 'vivid';
-  const savedPureBlack = readStore(STORAGE_KEYS.pureBlack) === '1';
-  const savedGlass = readStore(STORAGE_KEYS.glass) || 'ultra';
-
+  // Appearance settings UI removed: always run with FlClash defaults (auto theme,
+  // blue/vivid palette, pure black off, ultra glass). Saved preferences are no
+  // longer read or written.
   const state = {
-    themeMode: THEME_MODES.includes(savedTheme) ? savedTheme : 'auto',
-    accent: ACCENTS.includes(savedAccent) ? savedAccent : 'blue',
-    style: COLOR_STYLES.includes(savedStyle) ? savedStyle : 'vivid',
-    pureBlack: savedPureBlack,
-    liquidGlass: GLASS_MODES.includes(savedGlass) ? savedGlass : 'ultra',
+    themeMode: 'auto',
+    accent: 'blue',
+    style: 'vivid',
+    pureBlack: false,
+    liquidGlass: 'ultra',
   };
 
   const hasBrowser = typeof window !== 'undefined';
@@ -668,7 +641,6 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
     setThemeMode(mode) {
       if (!THEME_MODES.includes(mode)) return;
       state.themeMode = mode;
-      writeStore(STORAGE_KEYS.theme, mode);
       applyDomState();
       if (webgl) webgl.refresh();
     },
@@ -681,27 +653,23 @@ export function initLiquidGlass({ onThemeLabel } = {}) {
     setAccent(accent) {
       if (!ACCENTS.includes(accent)) return;
       state.accent = accent;
-      writeStore(STORAGE_KEYS.accent, accent);
       applyDomState();
       if (webgl) webgl.refresh();
     },
     setStyle(style) {
       if (!COLOR_STYLES.includes(style)) return;
       state.style = style;
-      writeStore(STORAGE_KEYS.style, style);
       applyDomState();
       if (webgl) webgl.refresh();
     },
     setPureBlack(enabled) {
       state.pureBlack = Boolean(enabled);
-      writeStore(STORAGE_KEYS.pureBlack, state.pureBlack ? '1' : '0');
       applyDomState();
       if (webgl) webgl.refresh();
     },
     setLiquidGlass(mode) {
       if (!GLASS_MODES.includes(mode)) return;
       state.liquidGlass = mode;
-      writeStore(STORAGE_KEYS.glass, mode);
       applyDomState();
       if (webgl && mode === 'ultra') webgl.refresh();
       if (hasBrowser) {
