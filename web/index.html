@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="magpie-dubias-page" content="__PAGE_KEY__">
   <title>Magpie Dubias — 模型指纹检测</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23007AFF'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='4' stroke-linecap='round'%3E%3Cpath d='M16 36a16 16 0 0 1 32 0c0 6-2 11-5 14' opacity='.5'/%3E%3Cpath d='M22 36a10 10 0 0 1 20 0c0 5-1.5 9-4 12' opacity='.8'/%3E%3Cpath d='M28 36a4 4 0 0 1 8 0c0 4-1.2 7-3 10'/%3E%3C/g%3E%3C/svg%3E">
   <link rel="stylesheet" href="palette.css">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <canvas id="lgBackdropCanvas" class="lg-backdrop-canvas" aria-hidden="true"></canvas>
-  <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 
   <main class="app-shell">
     <!-- Minimal Novice-Friendly Header -->
@@ -30,10 +31,13 @@
             <span>设置</span>
             <span id="blockedMiniCount" class="mini-count mono" hidden>0</span>
           </button>
-          <button id="themeToggle" class="chip-btn lg-interactive" type="button" aria-label="切换主题">
+          <button id="themeToggle" class="chip-btn lg-interactive" type="button" data-theme-mode="auto" title="主题明暗：自动（点击切换）" aria-label="切换主题明暗">
+            <svg class="theme-icon-svg" data-mode="auto" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/><path d="M8 2.8a5.2 5.2 0 0 1 0 10.4z" fill="currentColor" stroke="none"/></svg>
+            <svg class="theme-icon-svg" data-mode="light" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
+            <svg class="theme-icon-svg" data-mode="dark" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M12.8 9.8A5.4 5.4 0 0 1 6.2 3.2a5.4 5.4 0 1 0 6.6 6.6z"/></svg>
             <span id="themeLabel">自动</span>
           </button>
-          <button id="refreshScopeBtn" class="chip-btn icon-only-btn lg-interactive" type="button" title="刷新账号与结果" aria-label="刷新账号与结果">↻</button>
+          <button id="refreshScopeBtn" class="chip-btn icon-only-btn lg-interactive" type="button" title="刷新账号与结果" aria-label="刷新账号与结果"><span class="refresh-icon" aria-hidden="true">↻</span></button>
         </div>
       </div>
 
@@ -75,9 +79,9 @@
 
         <div class="account-toolbar">
           <div id="accountStatus" class="segmented" role="group" aria-label="启用状态">
-            <button type="button" value="all" aria-pressed="true">全部</button>
-            <button type="button" value="enabled" aria-pressed="false">已启用</button>
-            <button type="button" value="disabled" aria-pressed="false">未启用</button>
+            <button type="button" value="all" aria-pressed="true">全部<span class="seg-count mono" data-status-count="all"></span></button>
+            <button type="button" value="enabled" aria-pressed="false">已启用<span class="seg-count mono" data-status-count="enabled"></span></button>
+            <button type="button" value="disabled" aria-pressed="false">未启用<span class="seg-count mono" data-status-count="disabled"></span></button>
           </div>
 
           <div class="search-wrap">
@@ -185,7 +189,10 @@
         <div class="ext-form-grid ext-key-row">
           <label class="field">
             <span>API Key</span>
-            <input id="extApiKey" class="mono" type="password" placeholder="sk-…" autocomplete="new-password" spellcheck="false">
+            <span class="key-input-wrap">
+              <input id="extApiKey" class="mono" type="password" placeholder="sk-…" autocomplete="new-password" spellcheck="false">
+              <button id="extToggleKeyBtn" class="key-visibility-btn" type="button" aria-pressed="false" aria-label="显示或隐藏 API Key">显示</button>
+            </span>
           </label>
           <div class="ext-key-options">
             <label class="inline-check fl-switch">
@@ -282,6 +289,7 @@
         <div class="inline-btn-group">
           <button id="generateChallengeBtn" class="compact-btn" type="button">换一批提示词</button>
           <button id="clearManualRepliesBtn" class="text-button compact-btn" type="button">清空回答</button>
+          <span id="manualFilledHint" class="muted manual-filled-hint" role="status">已粘贴 0/3 条回答</span>
         </div>
         <div class="action-buttons">
           <button id="scoreManualBtn" class="primary" type="button">开始检测</button>
@@ -289,8 +297,8 @@
       </div>
 
       <section id="manualResultCard" class="manual-result-stack" hidden>
-        <div id="manualResultStrip" class="sample-strip-wrap"></div>
         <div id="manualResultHero" class="result-hero-wrap"></div>
+        <div id="manualResultStrip" class="sample-strip-wrap"></div>
         <div class="manual-result-actions">
           <button id="openManualDetailBtn" class="text-button compact-btn" type="button">查看完整详情</button>
         </div>
@@ -326,8 +334,8 @@
 
       <!-- Direct Single-Result View (Dubias SampleStrip + ResultHero) -->
       <div id="singleResultView" class="single-result-view" hidden>
-        <div id="singleSampleStrip" class="sample-strip-wrap"></div>
         <div id="singleResultHero" class="result-hero-wrap"></div>
+        <div id="singleSampleStrip" class="sample-strip-wrap"></div>
         <div class="single-result-footer">
           <button id="openSingleDetailBtn" class="text-button compact-btn" type="button">查看技术诊断</button>
         </div>
@@ -347,7 +355,15 @@
             <button type="button" class="filter-pill" data-status="failed" aria-pressed="false" hidden>失败 <span class="pill-count mono">0</span></button>
             <button type="button" class="filter-pill" data-status="unsupported" aria-pressed="false" hidden>未收录 <span class="pill-count mono">0</span></button>
           </div>
-          <span id="selectedCount" class="selection-count" role="status" hidden></span>
+        </div>
+
+        <div id="bulkActionsBar" class="bulk-actions" role="group" aria-label="已选结果操作" hidden>
+          <span id="selectedCount" class="selection-count" role="status"></span>
+          <button id="bulkEnableBtn" class="compact-btn primary" type="button" disabled hidden>启用</button>
+          <button id="bulkEnableOnlyBtn" class="compact-btn danger" type="button" disabled hidden>仅启用</button>
+          <button id="bulkRerunBtn" class="compact-btn accent" type="button" disabled>复测选中</button>
+          <button id="bulkBlockBtn" class="compact-btn danger" type="button" disabled hidden>屏蔽选中</button>
+          <button id="clearRowSelectionBtn" class="text-button compact-btn" type="button">取消选择</button>
         </div>
 
         <div id="tableRegion" class="table-wrap" data-empty="true" tabindex="0" role="region" aria-label="检测结果表">
@@ -436,6 +452,7 @@
               <span>允许手动勾选额度已用完账号</span>
             </label>
           </div>
+          <p class="muted settings-save-hint">修改开关或参数后点击「保存检测策略」生效；直接关闭弹窗将放弃未保存的修改。</p>
 
           <div class="settings-section-actions">
             <button id="saveSettingsBtn" class="primary compact-btn" type="button" disabled>保存检测策略</button>
@@ -586,18 +603,12 @@
       <div id="settingsPaneMaintenance" class="settings-pane" hidden>
         <section class="detail-section">
           <h3>快捷维护与分组</h3>
+          <p class="muted">「复检未启用」将当前选中模型应用到未启用账号；「按本批刷备注」按当前查看批次的结论批量刷新自动备注。结果表的批量操作会在勾选行后直接显示在表格上方。</p>
           <div class="maintenance-tools">
             <button id="recheckDisabledBtn" class="accent compact-btn" type="button" disabled>复检未启用</button>
             <button id="applyBatchNotesBtn" class="compact-btn" type="button" disabled>按本批刷备注</button>
             <button id="saveAccountGroupBtn" class="compact-btn" type="button">存当前账号为分组</button>
             <button id="saveModelGroupBtn" class="compact-btn" type="button">存当前模型为分组</button>
-          </div>
-          <div id="bulkActionsBar" class="bulk-actions" role="group" aria-label="批量操作" hidden>
-            <span class="muted">已选结果操作：</span>
-            <button id="bulkEnableBtn" class="compact-btn primary" type="button" disabled hidden>启用</button>
-            <button id="bulkEnableOnlyBtn" class="compact-btn danger" type="button" disabled hidden>仅启用</button>
-            <button id="bulkRerunBtn" class="compact-btn accent" type="button" disabled>复测选中</button>
-            <button id="bulkBlockBtn" class="compact-btn danger" type="button" disabled hidden>屏蔽选中</button>
           </div>
         </section>
 
@@ -611,6 +622,21 @@
               <input id="reportMaskAccounts" type="checkbox">
               <span>账号脱敏</span>
             </label>
+          </div>
+
+          <div class="report-toolbar">
+            <label class="inline-field report-batch-field">
+              <span>导出批次</span>
+              <span class="select-shell report-batch-select">
+                <select id="reportBatchSelect" aria-label="选择要导出或对比的批次"><option value="">暂无批次</option></select>
+              </span>
+            </label>
+            <div class="settings-section-actions report-export-actions">
+              <button id="dialogCopyTextBtn" class="compact-btn" type="button" disabled>复制纯文本</button>
+              <button id="dialogDownloadJsonBtn" class="compact-btn" type="button" disabled>下载 JSON</button>
+              <button id="dialogDownloadCsvBtn" class="compact-btn" type="button" disabled>下载 CSV</button>
+              <button id="dialogCopyMdBtn" class="compact-btn primary" type="button" disabled>复制 Markdown</button>
+            </div>
           </div>
 
           <div class="report-subtabs" id="reportSubTabs" role="tablist" aria-label="汇报视图">
@@ -638,19 +664,8 @@
             <ul id="diffChangeList" class="diff-list"></ul>
             <p id="diffEmpty" class="empty-inline muted" hidden></p>
           </div>
-
-          <div class="settings-section-actions">
-            <button id="dialogCopyTextBtn" class="compact-btn" type="button" disabled>复制纯文本</button>
-            <button id="dialogDownloadJsonBtn" class="compact-btn" type="button" disabled>下载 JSON</button>
-            <button id="dialogDownloadCsvBtn" class="compact-btn" type="button" disabled>下载 CSV</button>
-            <button id="dialogCopyMdBtn" class="compact-btn primary" type="button" disabled>复制 Markdown</button>
-          </div>
         </section>
       </div>
-    </div>
-
-    <div class="modal-foot">
-      <button id="doneSettingsDialogBtn" type="button">关闭</button>
     </div>
   </dialog>
 
@@ -667,11 +682,9 @@
       <button id="closeDetailDialogBtn" class="icon-close" type="button" aria-label="关闭">×</button>
     </div>
     <div id="detailContent" class="modal-body detail-body"></div>
-    <div class="modal-foot">
+    <div class="modal-foot modal-foot-end">
       <button id="doneDetailDialogBtn" type="button">关闭</button>
-      <div class="modal-foot-right">
-        <button id="rerunDetailBtn" class="primary" type="button" hidden>重新检测</button>
-      </div>
+      <button id="rerunDetailBtn" class="primary" type="button" hidden>重新检测</button>
     </div>
   </dialog>
 

@@ -170,7 +170,7 @@ function normalizeStatus(status) {
 function summarizeProbeErrorZh(code, httpStatus) {
   if (code === 'cancelled') return '已停止';
   if (code === 'timeout') return '请求超时';
-  if (code === 'quota_exhausted') return '已跳过 · 额度达限';
+  if (code === 'quota_exhausted') return '已跳过 · 额度已用完';
   if (code === 'rate_limited' || httpStatus === 429) return '已跳过 · 限流 (429)';
   if (code === 'forbidden' || httpStatus === 401 || httpStatus === 403) return `鉴权失败 (${httpStatus ?? 403})`;
   if (code === 'invalid_sample') return '非整数指纹样本';
@@ -870,7 +870,7 @@ export function createScanner({
             supported: false,
             initialStatus: 'skipped',
             initialReason: 'quota_exhausted',
-            initialSummaryZh: '已跳过 · 额度达限',
+            initialSummaryZh: '已跳过 · 额度已用完',
             skippedExhausted: true,
             engineBadges: info.engines ?? [],
           });
@@ -1836,7 +1836,7 @@ export function createScanner({
           promptTokens: null,
           completionTokens: null,
           totalTokens: null,
-          summaryZh: limitKind === 'quota_exhausted' ? '已跳过 · 额度达限' : '已跳过 · 限流 (429)',
+          summaryZh: limitKind === 'quota_exhausted' ? '已跳过 · 额度已用完' : '已跳过 · 限流 (429)',
         };
       }
       const reason = httpStatus ? `http_${httpStatus}` : code;

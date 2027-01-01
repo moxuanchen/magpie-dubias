@@ -141,6 +141,19 @@ export function computeBatchDiff(run, rows, baselineRun, baselineRows = [], { ma
   };
 }
 
+const ENGINE_DECISION_LABELS = {
+  not_model: '非模型特征',
+  model: '模型特征',
+  match: '一致',
+  close: '相近',
+  mismatch: '不符',
+  review: '待复核',
+  uncertain: '待确认',
+  insufficient: '样本不足',
+  out_of_library: '库外',
+  abstain: '弃判',
+};
+
 function summarizeEngineCell(engineResult) {
   if (!engineResult) return '-';
   if (engineResult.skipped || engineResult.available === false) return '跳过';
@@ -161,7 +174,8 @@ function summarizeEngineCell(engineResult) {
     engineResult.score;
   const pct = typeof score === 'number' && Number.isFinite(score) ? ` (${Math.round(score * 100)}%)` : '';
   const verdict = engineResult.decision || engineResult.verdict || engineResult.status || '';
-  return `${cand}${pct}${verdict && verdict !== cand ? ` [${verdict}]` : ''}`;
+  const verdictText = ENGINE_DECISION_LABELS[verdict] || verdict;
+  return `${cand}${pct}${verdictText && verdict !== cand ? ` [${verdictText}]` : ''}`;
 }
 
 function isBlindIdentifiedRow(row) {

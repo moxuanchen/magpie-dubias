@@ -173,6 +173,30 @@ export function createSampleCard(sample, {
   const replyBlock = elTag('div', 'sample-section sample-reply-section');
   const replyHead = elTag('div', 'sample-section-head');
   replyHead.append(elTag('span', 'sample-section-label', '回答'));
+  let replyCopyBtn = null;
+  let replyCopyTimer = null;
+  if (!editable) {
+    replyCopyBtn = elTag('button', 'sample-copy-btn sample-reply-copy-btn', '复制');
+    replyCopyBtn.type = 'button';
+    replyCopyBtn.title = '复制本轮模型回答';
+    replyCopyBtn.addEventListener('click', async () => {
+      const currentReply = replyArea.value || '';
+      if (!currentReply.trim()) return;
+      try {
+        await copyTextSafe(currentReply);
+        replyCopyBtn.textContent = '已复制 ✓';
+        replyCopyBtn.dataset.copied = 'true';
+        if (replyCopyTimer) clearTimeout(replyCopyTimer);
+        replyCopyTimer = setTimeout(() => {
+          replyCopyBtn.textContent = '复制';
+          replyCopyBtn.dataset.copied = 'false';
+        }, 1800);
+      } catch (err) {
+        showToast?.(err?.message || '复制失败', 'error');
+      }
+    });
+    replyHead.append(replyCopyBtn);
+  }
   replyBlock.append(replyHead);
 
   const waitBox = elTag('div', 'sample-wait-box', '等待采样…');
@@ -216,6 +240,7 @@ export function createSampleCard(sample, {
     promptTextEl,
     expandBtn,
     copyBtn,
+    replyCopyBtn,
     waitBox,
     errorBox,
     replyArea,
@@ -265,10 +290,18 @@ export function patchSampleCard(card, sample) {
   }
 
   r.replyArea.hidden = isWaiting || isEmptyFailure;
+  if (r.replyCopyBtn) {
+    r.replyCopyBtn.hidden = isWaiting || isEmptyFailure || !replyStr.trim();
+  }
   if (!r.editable) {
     if (r.replyArea.value !== replyStr) {
+      const hasScrollMetrics = typeof r.replyArea.scrollHeight === 'number'
+        && typeof r.replyArea.clientHeight === 'number'
+        && typeof r.replyArea.scrollTop === 'number';
+      const nearBottom = !hasScrollMetrics
+        || (r.replyArea.scrollHeight - r.replyArea.scrollTop - r.replyArea.clientHeight < 80);
       r.replyArea.value = replyStr;
-      if (info.busy || sample.state === 'done' || sample.state === 'capped') {
+      if (nearBottom && (info.busy || sample.state === 'done' || sample.state === 'capped')) {
         r.replyArea.scrollTop = r.replyArea.scrollHeight;
       }
     }

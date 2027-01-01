@@ -249,14 +249,7 @@ export function createDetailController({ el, statusLabel, describeReason, onReru
     body.replaceChildren();
     if (typeof body.scrollTop === 'number') body.scrollTop = 0;
 
-    // 1. Primary Novice-Friendly View: SampleStrip (Prompts & Replies) + ResultHero
-    const samples = extractRowSamples(row);
-    if (samples.length) {
-      const stripWrap = elTag('div', 'sample-strip-wrap');
-      renderSampleStrip(stripWrap, samples, { expandedIndex: 0, showToast });
-      body.append(stripWrap);
-    }
-
+    // 1. Primary Novice-Friendly View: ResultHero first (verdict at a glance), then SampleStrip
     const heroWrap = elTag('div', 'result-hero-wrap');
     renderResultHero(heroWrap, row, {
       verdictInfo: { status, label: statusText },
@@ -270,6 +263,13 @@ export function createDetailController({ el, statusLabel, describeReason, onReru
       },
     });
     body.append(heroWrap);
+
+    const samples = extractRowSamples(row);
+    if (samples.length) {
+      const stripWrap = elTag('div', 'sample-strip-wrap');
+      renderSampleStrip(stripWrap, samples, { expandedIndex: 0, showToast });
+      body.append(stripWrap);
+    }
 
     // 2. Collapsed Technical Diagnostics Fold (Zero feature loss, zero novice clutter)
     const ev = row.evidence || {};

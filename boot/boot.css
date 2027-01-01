@@ -48,12 +48,52 @@ body {
   text-align: center;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+.boot-logo {
+  flex-shrink: 0;
+  border-radius: 13px;
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+.boot-heading {
+  display: grid;
+  gap: 2px;
+}
+
+.boot-heading h1 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.boot-subtitle {
+  font-size: 12.5px;
+}
+
+.boot-status-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--page) 70%, transparent);
+}
+
 .boot-dot {
-  width: 14px;
-  height: 14px;
+  flex-shrink: 0;
+  margin-top: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--primary);
-  box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 20%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 20%, transparent);
   animation: boot-pulse 1.5s ease-in-out infinite;
 }
 

@@ -180,7 +180,12 @@ async function send(op, params = {}, timeout = 45_000) {
     throw new Error(REASON_MESSAGES.page_expired);
   }
   if (!response.ok) {
-    const msg = data.message || REASON_MESSAGES[data.error] || `请求失败（HTTP ${response.status}）`;
+    const rawMsg = typeof data.message === 'string' && data.message.trim() ? data.message.trim() : '';
+    const rawIsCode = !rawMsg || rawMsg === data.error || Boolean(REASON_MESSAGES[rawMsg]);
+    const mapped = REASON_MESSAGES[rawMsg] || REASON_MESSAGES[data.error] || '';
+    const msg = rawIsCode
+      ? (mapped || rawMsg || `请求失败（HTTP ${response.status}）`)
+      : rawMsg;
     throw new Error(msg);
   }
   return data;
@@ -214,6 +219,11 @@ function syncAppearanceUi() {
     btn.setAttribute('aria-checked', String(btn.dataset.colorStyle === st.style));
   }
   el('pureBlackToggle').checked = Boolean(st.pureBlack);
+  const themeBtn = el('themeToggle');
+  themeBtn.dataset.themeMode = st.themeMode || 'auto';
+  const modeLabel = st.themeMode === 'light' ? '浅色' : st.themeMode === 'dark' ? '深色' : '自动';
+  themeBtn.title = `主题明暗：${modeLabel}（点击切换）`;
+  themeBtn.setAttribute('aria-label', `当前主题：${modeLabel}，点击切换`);
 }
 
 syncAppearanceUi();
@@ -319,6 +329,7 @@ let manualPromptsLoaded = false;
 
 // Live Streaming Stage state
 let focusedLaneRowId = null;
+let latestLiveProgress = null;
 let livePollTimer = null;
 let livePollInFlight = false;
 let activeSettingsTab = 'general';
@@ -382,10 +393,30 @@ const bankCtrl = createBankController({
 // =========================================================================
 // Header Modals, Settings Tabs & Status
 // =========================================================================
+function bindTablistArrowKeys(container, buttonSelector, onPick) {
+  container.addEventListener('keydown', event => {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+    const buttons = [...container.querySelectorAll(buttonSelector)].filter(b => !b.disabled && !b.hidden);
+    const currentIdx = buttons.indexOf(event.target.closest?.(buttonSelector));
+    if (currentIdx < 0 || !buttons.length) return;
+    event.preventDefault();
+    let nextIdx = currentIdx;
+    if (event.key === 'ArrowRight') nextIdx = (currentIdx + 1) % buttons.length;
+    else if (event.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + buttons.length) % buttons.length;
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = buttons.length - 1;
+    const target = buttons[nextIdx];
+    onPick(target);
+    if (typeof target.focus === 'function') target.focus();
+  });
+}
+
 function setSettingsTab(tab) {
   activeSettingsTab = tab;
   for (const btn of el('settingsTabs').querySelectorAll('.modal-tab')) {
-    btn.setAttribute('aria-selected', String(btn.dataset.settingsTab === tab));
+    const selected = btn.dataset.settingsTab === tab;
+    btn.setAttribute('aria-selected', String(selected));
+    btn.tabIndex = selected ? 0 : -1;
   }
   el('settingsPaneGeneral').hidden = tab !== 'general';
   el('settingsPaneAppearance').hidden = tab !== 'appearance';
@@ -403,14 +434,45 @@ el('settingsTabs').addEventListener('click', event => {
   setSettingsTab(btn.dataset.settingsTab);
 });
 
+bindTablistArrowKeys(el('settingsTabs'), '.modal-tab', btn => setSettingsTab(btn.dataset.settingsTab));
+setSettingsTab(activeSettingsTab);
+
+function applySettingsToLocalVars(s) {
+  if (!s) return;
+  tokenizerProbe = Boolean(s.tokenizerProbe);
+  includeExhausted = Boolean(s.includeExhausted);
+  skipExhausted = s.skipExhausted !== false;
+  skipRateLimited = s.skipRateLimited !== false;
+  autoNote = s.autoNote !== false;
+  syncMagpieAlias = s.syncMagpieAlias !== false;
+  el('concurrency').value = s.concurrency ?? 3;
+  el('staggerSeconds').value = Math.round((s.staggerMs ?? 1000) / 1000);
+  syncEngineUi();
+}
+
+function syncSettingsFormFromState() {
+  if (appState?.settings) applySettingsToLocalVars(appState.settings);
+  el('saveSettingsBtn').dataset.dirty = 'false';
+}
+
 el('dismissNoticeBtn').addEventListener('click', () => showNotice(''));
 el('openSettingsBtn').addEventListener('click', () => {
+  syncSettingsFormFromState();
   el('settingsDialog').showModal();
   if (activeSettingsTab === 'schedule') void bankCtrl.refresh();
   if (activeSettingsTab === 'maintenance') void reportCtrl.loadForSettings(selectedRunId, appState?.history || []);
 });
 el('closeSettingsDialogBtn').addEventListener('click', () => el('settingsDialog').close());
-el('doneSettingsDialogBtn').addEventListener('click', () => el('settingsDialog').close());
+el('settingsDialog').addEventListener('close', () => {
+  syncSettingsFormFromState();
+});
+for (const id of ['tokenizerProbe', 'includeExhausted', 'skipExhausted', 'skipRateLimited', 'autoNote', 'syncMagpieAlias', 'concurrency', 'staggerSeconds']) {
+  el(id).addEventListener('change', () => {
+    el('saveSettingsBtn').dataset.dirty = 'true';
+  });
+}
+el('concurrency').addEventListener('input', () => { el('saveSettingsBtn').dataset.dirty = 'true'; });
+el('staggerSeconds').addEventListener('input', () => { el('saveSettingsBtn').dataset.dirty = 'true'; });
 
 el('copyAdminKeyHintBtn').addEventListener('click', async () => {
   const hint = el('adminKeyPathHint').textContent || 'magpie-dubias/admin-key';
@@ -454,12 +516,11 @@ function renderHeaderStatus(state) {
 // =========================================================================
 // Workbench 3-Tab Switcher
 // =========================================================================
-el('workTabs').addEventListener('click', event => {
-  const btn = event.target.closest('.work-tab');
-  if (!btn || btn.getAttribute('aria-selected') === 'true') return;
-  const tab = btn.dataset.worktab;
+function selectWorkTab(tab) {
   for (const item of el('workTabs').querySelectorAll('.work-tab')) {
-    item.setAttribute('aria-selected', String(item.dataset.worktab === tab));
+    const selected = item.dataset.worktab === tab;
+    item.setAttribute('aria-selected', String(selected));
+    item.tabIndex = selected ? 0 : -1;
   }
   el('panelMagpie').hidden = tab !== 'magpie';
   el('panelExternal').hidden = tab !== 'external';
@@ -467,7 +528,17 @@ el('workTabs').addEventListener('click', event => {
   appearance.updateWorkTabsLens(true);
   if (tab === 'external' && !externalProfiles.length) safe(loadExternalProfiles);
   if (tab === 'manual' && !manualPromptsLoaded) safe(() => loadManualChallenge(false));
+}
+
+el('workTabs').addEventListener('click', event => {
+  const btn = event.target.closest('.work-tab');
+  if (!btn || btn.getAttribute('aria-selected') === 'true') return;
+  selectWorkTab(btn.dataset.worktab);
 });
+bindTablistArrowKeys(el('workTabs'), '.work-tab', btn => selectWorkTab(btn.dataset.worktab));
+for (const item of el('workTabs').querySelectorAll('.work-tab')) {
+  item.tabIndex = item.getAttribute('aria-selected') === 'true' ? 0 : -1;
+}
 
 // =========================================================================
 // Engine & Settings Sync
@@ -507,10 +578,19 @@ el('saveSettingsBtn').addEventListener('click', () => {
       autoNote,
       syncMagpieAlias,
     });
-    concEl.value = updated.concurrency ?? concurrency;
-    stagEl.value = Math.round((updated.staggerMs ?? staggerMs) / 1000);
-    if (updated.syncMagpieAlias !== undefined) syncMagpieAlias = Boolean(updated.syncMagpieAlias);
-    syncEngineUi();
+    const mergedSettings = {
+      tokenizerProbe,
+      includeExhausted,
+      skipExhausted,
+      skipRateLimited,
+      autoNote,
+      syncMagpieAlias: updated.syncMagpieAlias !== undefined ? Boolean(updated.syncMagpieAlias) : syncMagpieAlias,
+      concurrency: updated.concurrency ?? concurrency,
+      staggerMs: updated.staggerMs ?? staggerMs,
+    };
+    if (appState) appState.settings = { ...(appState.settings || {}), ...mergedSettings };
+    applySettingsToLocalVars(mergedSettings);
+    el('saveSettingsBtn').dataset.dirty = 'false';
     renderAccounts();
     await loadPreview();
     el('settingsDialog').close();
@@ -798,7 +878,7 @@ function applyBuiltinModelGroup(key) {
   if (key === 'all') {
     chosenModels = null;
   } else {
-    const matched = modelOptions.filter(m => matchModelBuiltin(key, m));
+    const matched = modelOptions.filter(m => m.supported !== false && matchModelBuiltin(key, m));
     if (!matched.length) {
       showToast('当前账号下无该系列模型', 'info');
       chosenModels = new Set();
@@ -832,7 +912,8 @@ function applyCustomModelGroup(grp) {
 }
 
 function isModelChecked(model) {
-  if (chosenModels === null) return model.supported !== false;
+  if (model?.supported === false) return false;
+  if (chosenModels === null) return true;
   return chosenModels.has(model.id);
 }
 
@@ -936,6 +1017,7 @@ function openNoteEditor(accountId, label, item) {
 
   el('noteDialog').showModal();
   el('manualNoteInput').focus();
+  if (typeof el('manualNoteInput').select === 'function') el('manualNoteInput').select();
 }
 
 el('closeNoteDialogBtn').addEventListener('click', () => el('noteDialog').close());
@@ -1183,6 +1265,7 @@ function renderAccounts() {
       acc.kind || '',
       acc.enabled ? '1' : '0',
       acc.quotaExhausted ? '1' : '0',
+      acc.quotaSummary || '',
       manualNote,
       aNote,
     ].join('\0');
@@ -1254,14 +1337,26 @@ function renderAccounts() {
       });
       nameRow.append(name, editBtn);
 
-      const badges = document.createElement('span');
-      badges.className = 'account-badges';
-      if (activeProvider === 'all') badges.append(makeTag(acc.providerName || acc.provider, 'provider'));
-      if (acc.kind === 'key') badges.append(makeTag('Key', 'key'));
-      badges.append(makeTag(acc.enabled ? '启用' : '停用', acc.enabled ? 'enabled' : 'disabled'));
-      if (acc.quotaExhausted) badges.append(makeTag('额度已用完', 'exhausted'));
+      const badgeNodes = [];
+      if (activeProvider === 'all') badgeNodes.push(makeTag(acc.providerName || acc.provider, 'provider'));
+      if (acc.kind === 'key') badgeNodes.push(makeTag('Key', 'key'));
+      if (!acc.enabled) badgeNodes.push(makeTag('停用', 'disabled'));
+      if (acc.quotaExhausted) badgeNodes.push(makeTag('额度已用完', 'exhausted'));
 
-      body.append(nameRow, badges);
+      body.append(nameRow);
+      if (badgeNodes.length) {
+        const badges = document.createElement('span');
+        badges.className = 'account-badges';
+        badges.append(...badgeNodes);
+        body.append(badges);
+      }
+      if (acc.quotaSummary) {
+        const quotaEl = document.createElement('span');
+        quotaEl.className = 'account-quota';
+        quotaEl.textContent = acc.quotaSummary;
+        quotaEl.title = acc.quotaSummary;
+        body.append(quotaEl);
+      }
       if (manualNote || aNote) {
         const noteWrap = document.createElement('span');
         noteWrap.className = 'account-badges';
@@ -1269,12 +1364,14 @@ function renderAccounts() {
           const np = document.createElement('span');
           np.className = 'note-pill note-pill-manual';
           np.textContent = manualNote;
+          np.title = `手动备注：${manualNote}`;
           noteWrap.append(np);
         }
         if (aNote) {
           const ap = document.createElement('span');
           ap.className = 'note-pill note-pill-auto';
           ap.textContent = aNote;
+          ap.title = `自动备注：${aNote}`;
           noteWrap.append(ap);
         }
         body.append(noteWrap);
@@ -1311,6 +1408,14 @@ function renderAccounts() {
   el('resetAccountFilters').disabled = !hasFilter;
   for (const btn of el('accountStatus').children) {
     btn.setAttribute('aria-pressed', String(btn.value === accountStatusFilter));
+  }
+  const statusCounts = {
+    all: accountOptions.length,
+    enabled: accountOptions.filter(a => a.enabled).length,
+    disabled: accountOptions.filter(a => !a.enabled).length,
+  };
+  for (const span of el('accountStatus').querySelectorAll('[data-status-count]')) {
+    span.textContent = accountsLoaded ? String(statusCounts[span.dataset.statusCount] ?? 0) : '';
   }
 
   el('accountEmpty').hidden = !accountsLoaded || matches.length > 0;
@@ -1391,7 +1496,9 @@ function renderModels() {
   const grid = el('modelOptions');
   const existingModels = grid.children;
   const canPatchModelsInPlace = existingModels.length === shownM.length
-    && shownM.every((m, i) => existingModels[i]?.dataset?.modelId === m.id);
+    && shownM.every((m, i) =>
+      existingModels[i]?.dataset?.modelId === m.id
+      && (existingModels[i]?.dataset?.unsupported === 'true') === (m.supported === false));
 
   if (canPatchModelsInPlace) {
     shownM.forEach((m, i) => {
@@ -1408,18 +1515,19 @@ function renderModels() {
       const chk = label.querySelector('input[type="checkbox"]');
       if (chk) {
         chk.checked = checked;
-        chk.disabled = busy;
+        chk.disabled = busy || m.supported === false;
       }
     });
   } else {
     const prevScrollTop = typeof grid.scrollTop === 'number' ? grid.scrollTop : null;
     grid.replaceChildren(...shownM.map(m => {
+      const unsupported = m.supported === false;
       const checked = isModelChecked(m);
       const label = document.createElement('label');
       label.className = 'model-item';
       label.dataset.modelId = m.id;
       label.dataset.selected = String(checked);
-      if (m.supported === false) label.dataset.unsupported = 'true';
+      if (unsupported) label.dataset.unsupported = 'true';
       label.title = [
         m.id,
         m.accountCount ? `${m.accountCount} 个账号` : '',
@@ -1430,13 +1538,19 @@ function renderModels() {
       chk.type = 'checkbox';
       chk.value = m.id;
       chk.checked = checked;
-      chk.disabled = busy;
+      chk.disabled = busy || unsupported;
 
       const idSpan = document.createElement('span');
       idSpan.className = 'model-id mono';
       idSpan.textContent = m.id;
 
       label.append(chk, idSpan);
+      if (unsupported) {
+        const tag = document.createElement('span');
+        tag.className = 'model-unsupported-tag';
+        tag.textContent = '未收录';
+        label.append(tag);
+      }
       return label;
     }));
     if (prevScrollTop !== null) grid.scrollTop = prevScrollTop;
@@ -1447,7 +1561,7 @@ function renderModels() {
   el('clearModelQuery').hidden = !hasModelKw;
 
   const shownSupported = shownM.filter(m => m.supported !== false);
-  const selectTargets = shownSupported.length ? shownSupported : shownM;
+  const selectTargets = shownSupported;
   const allShownChecked = selectTargets.length > 0 && selectTargets.every(isModelChecked);
   const supportedModels = modelOptions.filter(m => m.supported !== false);
   const checkedCount = modelOptions.filter(isModelChecked).length;
@@ -1492,6 +1606,11 @@ el('clearModelQuery').addEventListener('click', () => {
 el('modelOptions').addEventListener('change', event => {
   const chk = event.target;
   if (chk.type !== 'checkbox') return;
+  const meta = modelOptions.find(m => m.id === chk.value);
+  if (meta?.supported === false || chk.disabled) {
+    chk.checked = false;
+    return;
+  }
   if (chosenModels === null) {
     chosenModels = new Set(modelOptions.filter(m => m.supported !== false).map(m => m.id));
   }
@@ -1512,8 +1631,7 @@ el('selectFilteredModels').addEventListener('click', () => {
   if (chosenModels === null) chosenModels = new Set(modelOptions.filter(m => m.supported !== false).map(m => m.id));
   const visible = visibleModels();
   const supportedVisible = visible.filter(m => m.supported !== false);
-  const targets = supportedVisible.length ? supportedVisible : visible;
-  for (const m of targets) chosenModels.add(m.id);
+  for (const m of supportedVisible) chosenModels.add(m.id);
   if (!collapseModelsIfAllSupported()) activeModelGroupKey = '';
   renderModelGroupBar();
   renderModels();
@@ -1566,14 +1684,20 @@ function updateEstimateDisplay() {
   const est = lastEstimate;
   const modelCnt = chosenModels === null
     ? modelOptions.filter(m => m.supported !== false).length
-    : chosenModels.size;
-  const skipTxt = est.skippedExhausted ? ` · 自动跳过 ${est.skippedExhausted} 个额度已用完` : '';
-  estEl.textContent = `已选 ${est.accounts} 个账号 · ${modelCnt} 个模型${skipTxt}`;
+    : modelOptions.filter(m => m.supported !== false && chosenModels.has(m.id)).length;
+  const skippedExhaustedAccs = accountOptions.filter(
+    a => a.quotaExhausted && !isAccountSelectable(a) && (selectedAccounts === null || selectedAccounts.has(a.id)),
+  ).length;
+  const skipTxt = skippedExhaustedAccs ? ` · 跳过 ${skippedExhaustedAccs} 个额度已用完账号` : '';
+  const reqTxt = typeof est.estimatedRequests === 'number' && est.estimatedRequests > 0
+    ? ` · 约 ${est.estimatedRequests} 次请求`
+    : '';
+  estEl.textContent = `已选 ${est.accounts} 个账号 · ${modelCnt} 个模型${skipTxt}${reqTxt}`;
 }
 
 async function loadPreview() {
   const rev = ++previewRev;
-  lastEstimate = null;
+  el('estimateText').dataset.refreshing = 'true';
   updateButtons();
   try {
     const data = await send('preview', buildMagpieScope({ forPreview: true }));
@@ -1608,15 +1732,48 @@ async function loadPreview() {
     if (rev !== previewRev) return;
     el('estimateText').textContent = `无法获取范围：${err.message}`;
   } finally {
-    if (rev === previewRev) updateButtons();
+    if (rev === previewRev) {
+      delete el('estimateText').dataset.refreshing;
+      updateButtons();
+    }
   }
 }
 
-el('refreshScopeBtn').addEventListener('click', () => safe(async () => {
-  await Promise.all([refreshState(), loadPreview()]);
-  if (selectedRunId) await loadDetails();
-  showToast('已刷新', 'info', 1400);
-}));
+let scopeRefreshing = false;
+el('refreshScopeBtn').addEventListener('click', () => {
+  if (scopeRefreshing) return;
+  scopeRefreshing = true;
+  el('refreshScopeBtn').dataset.loading = 'true';
+  el('refreshScopeBtn').setAttribute('aria-busy', 'true');
+  el('refreshScopeBtn').disabled = true;
+  safe(async () => {
+    try {
+      await Promise.all([refreshState(), loadPreview()]);
+      if (selectedRunId) await loadDetails();
+      showToast('已刷新', 'info', 1400);
+    } finally {
+      scopeRefreshing = false;
+      el('refreshScopeBtn').dataset.loading = 'false';
+      el('refreshScopeBtn').setAttribute('aria-busy', 'false');
+      el('refreshScopeBtn').disabled = false;
+    }
+  });
+});
+
+let spotlightTimer = null;
+function scrollToLiveStage() {
+  setTimeout(() => {
+    const stage = el('liveSampleStage');
+    if (!stage || stage.hidden) return;
+    if (typeof stage.scrollIntoView === 'function') {
+      stage.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    stage.dataset.spotlight = 'true';
+    if (spotlightTimer) clearTimeout(spotlightTimer);
+    spotlightTimer = setTimeout(() => { delete stage.dataset.spotlight; }, 1400);
+  }, 120);
+}
+
 el('startScanBtn').addEventListener('click', () => {
   if (hasNoSelectedModels()) {
     showToast('请选择至少 1 个模型', 'info');
@@ -1626,6 +1783,7 @@ el('startScanBtn').addEventListener('click', () => {
     const res = await send('start', { ...buildMagpieScope(), mode: 'normal' });
     showToast(res.reused ? '已切换到运行中批次' : '开始检测', 'success');
     await openRun(res.runId);
+    scrollToLiveStage();
   });
 });
 el('recheckDisabledBtn').addEventListener('click', () => {
@@ -1646,6 +1804,7 @@ el('recheckDisabledBtn').addEventListener('click', () => {
     showToast('已启动未启用账号复检', 'success');
     if (el('settingsDialog').open) el('settingsDialog').close();
     await openRun(res.runId);
+    scrollToLiveStage();
   });
 });
 
@@ -1937,24 +2096,46 @@ el('extClearModelsBtn').addEventListener('click', () => { chosenExternalModels.c
 el('extResetFormBtn').addEventListener('click', () => resetExternalForm());
 el('extClearSavedKeyBtn').addEventListener('click', () => { clearSavedKeyFlag = true; el('extSaveKey').checked = false; updateExternalKeyUi(); });
 
+el('extToggleKeyBtn').addEventListener('click', () => {
+  const input = el('extApiKey');
+  const reveal = input.type === 'password';
+  input.type = reveal ? 'text' : 'password';
+  const btn = el('extToggleKeyBtn');
+  btn.textContent = reveal ? '隐藏' : '显示';
+  btn.setAttribute('aria-pressed', String(reveal));
+});
+
 el('extProbeBtn').addEventListener('click', () => {
+  if (busy || el('extProbeBtn').disabled) return;
+  const probeBtn = el('extProbeBtn');
+  probeBtn.disabled = true;
   perform(async () => {
-    const baseUrl = el('extBaseUrl').value.trim();
-    if (!baseUrl) throw new Error('请填写 Base URL');
-    el('extProbeStatus').textContent = '拉取中…';
-    const params = {
-      baseUrl,
-      protocol: el('extProtocol').value || 'auto',
-      headers: parseHeadersText(el('extHeaders').value),
-    };
-    if (editingProfileId) params.profileId = editingProfileId;
-    const key = el('extApiKey').value.trim();
-    if (key) params.apiKey = key;
-    const data = await send('probeExternalModels', params, 30_000);
-    probedExternalModels = Array.isArray(data.models) ? data.models : [];
-    const sup = probedExternalModels.filter(m => m.supported).length;
-    el('extProbeStatus').textContent = `${probedExternalModels.length} 模型（${sup} 有指纹）· ${Math.round(data.latencyMs || 0)}ms`;
-    renderExternalModels();
+    try {
+      const baseUrl = el('extBaseUrl').value.trim();
+      if (!baseUrl) throw new Error('请填写 Base URL');
+      el('extProbeStatus').textContent = '拉取中…';
+      const params = {
+        baseUrl,
+        protocol: el('extProtocol').value || 'auto',
+        headers: parseHeadersText(el('extHeaders').value),
+      };
+      if (editingProfileId) params.profileId = editingProfileId;
+      const key = el('extApiKey').value.trim();
+      if (key) params.apiKey = key;
+      const data = await send('probeExternalModels', params, 30_000);
+      probedExternalModels = Array.isArray(data.models) ? data.models : [];
+      const sup = probedExternalModels.filter(m => m.supported).length;
+      el('extProbeStatus').textContent = `${probedExternalModels.length} 模型（${sup} 有指纹）· ${Math.round(data.latencyMs || 0)}ms`;
+      renderExternalModels();
+    } catch (err) {
+      const friendly = err.message === REASON_MESSAGES.gateway_unavailable
+        ? '无法连接目标接口，请检查 Base URL、端口或代理设置'
+        : (err.message || '网络异常');
+      el('extProbeStatus').textContent = `拉取失败：${friendly}`;
+      showToast(friendly, 'error', 3600);
+    } finally {
+      probeBtn.disabled = false;
+    }
   });
 });
 
@@ -2011,6 +2192,7 @@ async function dispatchExternalTargets(targets, clearFormKey) {
   for (const t of targets) delete t.apiKey;
   showToast('已启动外部检测', 'success');
   await openRun(res.runId);
+  scrollToLiveStage();
 }
 
 el('extQuickRunBtn').addEventListener('click', () => perform(async () => dispatchExternalTargets([buildCurrentExternalTarget()], true)));
@@ -2027,11 +2209,52 @@ el('extRunQueueBtn').addEventListener('click', () => {
 // =========================================================================
 // Tab 3: Manual Blind Test (Dubias 3-Column SampleCard Grid)
 // =========================================================================
+const manualConfirmTimers = { generate: null, clear: null };
+
+function manualFilledCount() {
+  return [...document.querySelectorAll('.manual-reply-input')].filter(a => a.value.trim().length > 0).length;
+}
+
+function updateManualFilledHint() {
+  const hint = el('manualFilledHint');
+  if (!hint) return;
+  const count = manualFilledCount();
+  hint.textContent = `已粘贴 ${count}/3 条回答`;
+  hint.dataset.complete = String(count === 3);
+}
+
+function resetManualConfirmButton(key) {
+  const btn = el(key === 'clear' ? 'clearManualRepliesBtn' : 'generateChallengeBtn');
+  btn.dataset.confirming = 'false';
+  btn.textContent = key === 'clear' ? '清空回答' : '换一批提示词';
+  if (manualConfirmTimers[key]) {
+    clearTimeout(manualConfirmTimers[key]);
+    manualConfirmTimers[key] = null;
+  }
+}
+
+function confirmManualDestructive(key, hasContent) {
+  const btn = el(key === 'clear' ? 'clearManualRepliesBtn' : 'generateChallengeBtn');
+  if (!hasContent || btn.dataset.confirming === 'true') {
+    resetManualConfirmButton(key);
+    return true;
+  }
+  btn.dataset.confirming = 'true';
+  btn.textContent = key === 'clear' ? '再点一次确认清空' : '再点一次覆盖已填内容';
+  if (manualConfirmTimers[key]) clearTimeout(manualConfirmTimers[key]);
+  manualConfirmTimers[key] = setTimeout(() => resetManualConfirmButton(key), 3500);
+  return false;
+}
+
 function renderManualPrompts(challenge) {
   const container = el('manualPromptsContainer');
   container.replaceChildren();
   el('manualResultCard').hidden = true;
-  if (!challenge?.prompts?.length) return;
+  resetManualConfirmButton('generate');
+  if (!challenge?.prompts?.length) {
+    updateManualFilledHint();
+    return;
+  }
   manualPromptsLoaded = true;
 
   challenge.prompts.forEach((p, idx) => {
@@ -2050,9 +2273,11 @@ function renderManualPrompts(challenge) {
       mode: 'manual',
       editable: true,
       showToast,
+      onInput: () => updateManualFilledHint(),
     });
     container.append(card);
   });
+  updateManualFilledHint();
 }
 
 async function loadManualChallenge(notify = true) {
@@ -2066,15 +2291,18 @@ async function loadManualChallenge(notify = true) {
 }
 
 el('generateChallengeBtn').addEventListener('click', () => {
+  if (!confirmManualDestructive('generate', manualFilledCount() > 0)) return;
   perform(() => loadManualChallenge(true));
 });
 
 el('clearManualRepliesBtn').addEventListener('click', () => {
+  if (!confirmManualDestructive('clear', manualFilledCount() > 0)) return;
   for (const area of document.querySelectorAll('.manual-reply-input')) {
     area.value = '';
     area.dispatchEvent(new Event('input'));
   }
   el('manualResultCard').hidden = true;
+  updateManualFilledHint();
 });
 
 function renderInstantManualResult(res) {
@@ -2119,6 +2347,12 @@ async function submitManualReplies() {
   });
   renderInstantManualResult(res);
   showToast('识别完成', 'success');
+  setTimeout(() => {
+    const resultCard = el('manualResultCard');
+    if (resultCard && !resultCard.hidden && typeof resultCard.scrollIntoView === 'function') {
+      resultCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, 80);
   if (saveToHistory && res.runId) await openRun(res.runId);
 }
 
@@ -2143,6 +2377,7 @@ function buildPlaceholderSamples() {
 }
 
 function renderLiveProgress(progress) {
+  latestLiveProgress = progress || null;
   const stage = el('liveSampleStage');
   stage.hidden = !progress;
   if (!progress) {
@@ -2177,25 +2412,48 @@ function renderLiveProgress(progress) {
   const tabsEl = el('liveLaneTabs');
   if (allLanes.length > 1) {
     tabsEl.hidden = false;
-    tabsEl.replaceChildren(...allLanes.map(lane => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.role = 'tab';
-      btn.className = 'live-lane-tab';
-      btn.setAttribute('aria-selected', String(lane.rowId === activeLane?.rowId));
+    const existingTabs = tabsEl.children;
+    const sameLaneOrder = existingTabs.length === allLanes.length
+      && allLanes.every((lane, i) => existingTabs[i]?.dataset?.rowId === String(lane.rowId));
+
+    if (!sameLaneOrder) {
+      tabsEl.replaceChildren(...allLanes.map(lane => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'live-lane-tab';
+        btn.setAttribute('role', 'tab');
+        btn.dataset.rowId = String(lane.rowId);
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'live-lane-label';
+        btn.append(labelSpan);
+        btn.addEventListener('click', () => {
+          focusedLaneRowId = lane.rowId;
+          renderLiveProgress(latestLiveProgress);
+        });
+        return btn;
+      }));
+    }
+
+    allLanes.forEach((lane, i) => {
+      const btn = tabsEl.children[i];
+      const selected = lane.rowId === activeLane?.rowId;
+      btn.setAttribute('aria-selected', String(selected));
+      btn.tabIndex = selected ? 0 : -1;
       btn.dataset.done = String(Boolean(lane.done));
       const labelTxt = lane.baseLabel || lane.label || lane.accountId || '目标';
       const phaseTxt = PHASE_LABELS[lane.phase] || lane.phase || '';
-      btn.textContent = `${labelTxt} · ${lane.model || '—'}${phaseTxt ? ` (${phaseTxt})` : ''}`;
-      btn.addEventListener('click', () => {
-        focusedLaneRowId = lane.rowId;
-        renderLiveProgress(progress);
-      });
-      return btn;
-    }));
+      const fullText = `${labelTxt} · ${lane.model || '—'}${phaseTxt ? ` (${phaseTxt})` : ''}`;
+      const labelSpan = btn.querySelector('.live-lane-label');
+      if (labelSpan) {
+        if (labelSpan.textContent !== fullText) labelSpan.textContent = fullText;
+      } else {
+        btn.textContent = fullText;
+      }
+      btn.title = fullText;
+    });
   } else {
     tabsEl.hidden = true;
-    tabsEl.replaceChildren();
+    if (tabsEl.children.length) tabsEl.replaceChildren();
   }
 
   const samples = Array.isArray(activeLane?.samples) && activeLane.samples.length
@@ -2246,6 +2504,8 @@ function syncLivePolling(activeId) {
     });
   }, 260);
 }
+
+bindTablistArrowKeys(el('liveLaneTabs'), '.live-lane-tab', btn => btn.click());
 
 // =========================================================================
 // Results Workbench (Single Direct Dubias View / Multi-Item Clean Table)
@@ -2361,6 +2621,28 @@ function buildTableRenderSig(hasRun) {
     ].join('\0');
   }).join('\x1f');
   return `${head}#${rowsSig}`;
+}
+
+function normalizeModelName(name) {
+  return String(name || '').trim().toLowerCase().split('/').pop();
+}
+
+function conciseVerdictSubtext(row, verdictLabel) {
+  const raw = String(row.summaryZh || describeReason(row.reason) || '').trim();
+  if (!raw) return '';
+  const prefixes = [verdictLabel, '一致', '待复核', '建议屏蔽', '相近', '不符', '已跳过', 'Luna 降智', '已识别', '已停止', '失败'];
+  let text = raw;
+  for (const p of prefixes) {
+    if (p && text.startsWith(p)) {
+      text = text.slice(p.length).replace(/^[\s·:：→\-]+/, '');
+      break;
+    }
+  }
+  if (!text || text === verdictLabel) {
+    const fallback = describeReason(row.reason);
+    return fallback && fallback !== verdictLabel ? fallback : '';
+  }
+  return text;
 }
 
 function renderSingleDirectResult(row) {
@@ -2501,12 +2783,14 @@ function renderTable() {
       const mp = document.createElement('span');
       mp.className = 'note-pill note-pill-manual';
       mp.textContent = manualNote;
+      mp.title = `手动备注：${manualNote}`;
       accTags.append(mp);
     }
     if (aNote) {
       const ap = document.createElement('span');
       ap.className = 'note-pill note-pill-auto';
       ap.textContent = aNote;
+      ap.title = `自动备注：${aNote}`;
       accTags.append(ap);
     }
     cAcc.append(accTags);
@@ -2523,7 +2807,7 @@ function renderTable() {
       warn.className = 'warn-inline-tag mono';
       warn.textContent = `虚标: ${row.responseModel}`;
       cMod.append(warn);
-    } else if (row.responseModel && row.responseModel !== (row.expected || row.model)) {
+    } else if (row.responseModel && normalizeModelName(row.responseModel) !== normalizeModelName(row.expected || row.model)) {
       const sub = document.createElement('span');
       sub.className = 'cell-sub mono';
       sub.textContent = `返回: ${row.responseModel}`;
@@ -2539,7 +2823,7 @@ function renderTable() {
     pill.dataset.status = verdict.status;
     pill.textContent = verdict.label;
     cVer.append(pill);
-    const shortInfo = row.summaryZh || describeReason(row.reason) || '';
+    const shortInfo = conciseVerdictSubtext(row, verdict.label);
     if (shortInfo && shortInfo !== verdict.label) {
       const sub = document.createElement('span');
       sub.className = 'cell-sub';
@@ -2590,11 +2874,19 @@ function renderTable() {
   updateButtons();
 }
 
+function localSelectedSupportedCount() {
+  if (!accountsLoaded) return 0;
+  if (chosenModels === null) return modelOptions.filter(m => m.supported !== false).length;
+  let n = 0;
+  for (const m of modelOptions) if (m.supported !== false && chosenModels.has(m.id)) n++;
+  return n;
+}
+
 function updateButtons() {
   const active = appState?.active;
   const noModelsPicked = hasNoSelectedModels();
   const noAccountsPicked = accountsLoaded && accountOptions.filter(isAccountSelected).length === 0;
-  const hasSupported = !noModelsPicked && !noAccountsPicked && (lastEstimate?.supported || 0) > 0;
+  const hasSupported = !noModelsPicked && !noAccountsPicked && (accountsLoaded ? localSelectedSupportedCount() > 0 : Boolean(lastEstimate?.supported));
   el('startScanBtn').disabled = busy || Boolean(active) || !hasSupported;
 
   const disabledAccountCount = accountOptions.filter(a => !a.enabled).length;
@@ -2819,18 +3111,11 @@ async function refreshState() {
     if (!prev && data.settings) {
       engineMode = 'dubias';
       protocol = 'multilingual3';
-      tokenizerProbe = Boolean(data.settings.tokenizerProbe);
-      includeExhausted = Boolean(data.settings.includeExhausted);
-      skipExhausted = data.settings.skipExhausted !== false;
-      skipRateLimited = data.settings.skipRateLimited !== false;
-      autoNote = data.settings.autoNote !== false;
-      syncMagpieAlias = data.settings.syncMagpieAlias !== false;
-      el('concurrency').value = data.settings.concurrency ?? 3;
-      el('staggerSeconds').value = Math.round((data.settings.staggerMs ?? 1000) / 1000);
+      applySettingsToLocalVars(data.settings);
       el('concurrency').disabled = false;
       el('staggerSeconds').disabled = false;
       el('saveSettingsBtn').disabled = false;
-      syncEngineUi();
+      el('saveSettingsBtn').dataset.dirty = 'false';
     }
     renderMagpieAliasUi(data.magpieAlias);
 
@@ -2875,7 +3160,13 @@ function perform(action) {
   updateButtons();
   safe(async () => {
     try { await action(); }
-    finally { busy = false; updateButtons(); }
+    finally {
+      busy = false;
+      renderAccounts();
+      renderModels();
+      renderBlockedList();
+      updateButtons();
+    }
   });
 }
 
@@ -2892,6 +3183,7 @@ function rerunRows(rows) {
     if (!res.runId) { showToast('所选项已过期', 'error'); return; }
     showToast(`已发起 ${rows.length - (res.stale?.length || 0)} 项复测`, 'success');
     await openRun(res.runId);
+    scrollToLiveStage();
   });
 }
 
@@ -2994,12 +3286,7 @@ el('statusFilterPills').addEventListener('click', event => {
   safe(() => loadDetails());
 });
 
-el('selectAllRows').addEventListener('change', () => {
-  const check = el('selectAllRows').checked;
-  for (const r of shownRows) if (canSelectRow(r)) {
-    if (check) selectedRowIds.add(r.id);
-    else selectedRowIds.delete(r.id);
-  }
+function syncRowSelectionDom() {
   const tbody = el('resultRows');
   if (tbody.children.length === shownRows.length) {
     for (const tr of tbody.children) {
@@ -3015,6 +3302,20 @@ el('selectAllRows').addEventListener('change', () => {
   } else {
     renderTable();
   }
+}
+
+el('selectAllRows').addEventListener('change', () => {
+  const check = el('selectAllRows').checked;
+  for (const r of shownRows) if (canSelectRow(r)) {
+    if (check) selectedRowIds.add(r.id);
+    else selectedRowIds.delete(r.id);
+  }
+  syncRowSelectionDom();
+});
+
+el('clearRowSelectionBtn').addEventListener('click', () => {
+  selectedRowIds.clear();
+  syncRowSelectionDom();
 });
 
 el('loadMoreBtn').addEventListener('click', () => {

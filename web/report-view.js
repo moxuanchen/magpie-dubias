@@ -1,16 +1,55 @@
 import { syncDropdown } from './fl-dropdown.js';
 
 export function createToastManager(regionEl) {
+  const timers = new Map();
+
+  function clearToastTimers(node) {
+    const pair = timers.get(node);
+    if (pair) {
+      if (pair.t1) clearTimeout(pair.t1);
+      if (pair.t2) clearTimeout(pair.t2);
+      timers.delete(node);
+    }
+  }
+
+  function removeToast(node) {
+    clearToastTimers(node);
+    node.remove();
+  }
+
   return function showToast(message, tone = 'info', durationMs = 2800) {
     if (!regionEl || !message) return;
-    const toast = document.createElement('div');
-    toast.className = 'toast';
-    toast.dataset.tone = tone;
-    toast.textContent = message;
-    regionEl.append(toast);
-    setTimeout(() => {
-      toast.remove();
-    }, durationMs);
+    const text = String(message);
+    let toast = [...(regionEl.children || [])].find(
+      node => node.dataset?.toastMessage === text && node.dataset?.tone === tone && node.dataset?.leaving !== 'true',
+    );
+
+    if (toast) {
+      clearToastTimers(toast);
+      toast.dataset.leaving = 'false';
+      regionEl.append(toast);
+    } else {
+      toast = document.createElement('div');
+      toast.className = 'toast';
+      toast.dataset.tone = tone;
+      toast.dataset.toastMessage = text;
+      toast.dataset.leaving = 'false';
+      toast.textContent = text;
+      toast.setAttribute('role', 'status');
+      regionEl.append(toast);
+    }
+
+    const siblings = [...(regionEl.children || [])].filter(n => n !== toast);
+    while (siblings.length >= 3) {
+      removeToast(siblings.shift());
+    }
+
+    const t1 = setTimeout(() => {
+      toast.dataset.leaving = 'true';
+      const t2 = setTimeout(() => removeToast(toast), 220);
+      timers.set(toast, { t1, t2 });
+    }, Math.max(400, durationMs));
+    timers.set(toast, { t1, t2: null });
   };
 }
 
@@ -272,6 +311,17 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
     }
   }
 
+  function populateReportBatchOptions(runId, runs) {
+    const select = el('reportBatchSelect');
+    const list = (runs || []).filter(r => r && r.id);
+    const items = list.length ? list.map(r => [r.id, batchLabel(r)]) : [['', '暂无批次']];
+    select.replaceChildren(...items.map(([v, t]) => new Option(t, v)));
+    const effectiveId = runId || list[0]?.id || '';
+    select.value = effectiveId;
+    syncDropdown(select);
+    return effectiveId;
+  }
+
   function populateBaselineOptions(runId, runs) {
     const select = el('diffBaselineSelect');
     const prevVal = select.value;
@@ -322,6 +372,13 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
     cachedFull = null;
     void renderPreviewData();
   });
+  el('reportBatchSelect').addEventListener('change', () => {
+    activeRunId = el('reportBatchSelect').value || '';
+    cachedFull = null;
+    cachedKey = '';
+    populateBaselineOptions(activeRunId, historyList);
+    void renderPreviewData();
+  });
   el('dialogCopyMdBtn').addEventListener('click', () => void copyFormat(activeRunId, 'markdown', 'Markdown 汇报'));
   el('dialogCopyTextBtn').addEventListener('click', () => void copyFormat(activeRunId, 'text', '纯文本摘要'));
   el('dialogDownloadJsonBtn').addEventListener('click', () => void downloadFormat(activeRunId, 'json'));
@@ -337,9 +394,10 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
       cachedKey = '';
     },
     async loadForSettings(runId, runs = [], initialTab = null) {
-      activeRunId = runId || '';
       historyList = runs;
+      activeRunId = populateReportBatchOptions(runId, historyList);
       cachedFull = null;
+      cachedKey = '';
       populateBaselineOptions(activeRunId, historyList);
       if (initialTab) setSubTab(initialTab);
       await renderPreviewData();
