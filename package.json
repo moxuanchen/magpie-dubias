@@ -1,6 +1,6 @@
 {
   "name": "magpie-dubias",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Magpie Dubias — Dubias LLM fingerprint batch detector (89+ models, WASM rerank, Bayesian tokenizer probe) with FlClash liquid glass UI for Magpie accounts, external API relays, and manual blind checks.",
   "author": {
     "name": "moxuanchen",
