@@ -1120,7 +1120,7 @@ export function createScanner({
     return enrichRowsWithLabelsAndNotes(rows);
   }
 
-  async function runMagpieChallenge(target, challengeObj, signal, { skipRateLimited = true } = {}) {
+  async function runMagpieChallenge(target, challengeObj, signal, { skipRateLimited = true, onDelta = null } = {}) {
     const cooldownKey = target.kind === 'account' ? `account:${target.accountId}` : `provider:${target.provider}`;
     if (signal.aborted) throw new ProbeError('cancelled');
     if (!skipRateLimited) {
@@ -1130,7 +1130,7 @@ export function createScanner({
     }
 
     try {
-      return await gateway.probe(target, challengeObj, signal);
+      return await gateway.probe(target, challengeObj, signal, onDelta ? { onDelta } : {});
     } catch (error) {
       if (error instanceof ProbeError && error.httpStatus === 429) {
         const time = now();
@@ -1215,6 +1215,12 @@ export function createScanner({
     return source === 'magpie' ? 300 : 200;
   }
 
+  const clipSampleText = (text, maxLen = 16_000) => {
+    if (typeof text !== 'string' || !text) return '';
+    const cleaned = redactSecrets(text);
+    return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
+  };
+
   async function inspectTarget(target, { engineMode, protocol, tokenizerProbe, skipRateLimited = true, signal, updateLane, externalKey }) {
     const plan = await engines.generateChallenges({ engineMode, protocol });
     const initialPrompts = plan.prompts ?? [];
@@ -1230,6 +1236,36 @@ export function createScanner({
     let completedRounds = 0;
     let limitAbortError = null;
 
+    const liveSamples = initialPrompts.map((p, idx) => ({
+      round: idx + 1,
+      language: p.language || 'multi',
+      expectedCount: p.expectedCount || 300,
+      minimumNumbers: minimumNumbersForPrompt(p, protocol),
+      prompt: clipSampleText(p.prompt || '', 4_000),
+      state: 'pending',
+      text: '',
+      parsedCount: 0,
+      elapsedMs: null,
+      ttftMs: null,
+      tokensPerSec: null,
+      errorText: null,
+    }));
+
+    const snapshotSamples = () => liveSamples.map(s => ({ ...s }));
+    const pushLane = patch => updateLane({ ...patch, samples: snapshotSamples() });
+    const patchSample = (roundIndex, changes, lanePatch = null) => {
+      const idx = roundIndex - 1;
+      if (idx >= 0 && idx < liveSamples.length) {
+        Object.assign(liveSamples[idx], changes);
+      }
+      if (lanePatch) pushLane(lanePatch);
+      else pushLane({ round: Math.min(liveSamples.length || 1, Math.max(roundIndex, completedRounds + 1)), totalRounds: liveSamples.length || 1 });
+    };
+
+    if (liveSamples.length) {
+      pushLane({ round: 1, totalRounds: liveSamples.length, phase: 'requesting' });
+    }
+
     const executeRoundWithRetry = async (promptItem, roundIndex, totalRounds, roundSignal) => {
       const minNumbers = minimumNumbersForPrompt(promptItem, protocol);
       const maxAttempts = 1 + effMaxRetries;
@@ -1237,10 +1273,12 @@ export function createScanner({
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         if (roundSignal.aborted) {
+          patchSample(roundIndex, { state: 'stopped' });
           return {
             ok: false,
             valid: false,
             round: roundIndex,
+            promptItem,
             abortedBySibling: !signal?.aborted && Boolean(limitAbortError),
             error: new ProbeError('cancelled'),
             code: 'cancelled',
@@ -1250,17 +1288,49 @@ export function createScanner({
           };
         }
 
-        updateLane({
-          round: Math.min(totalRounds, Math.max(roundIndex, completedRounds + 1)),
-          totalRounds,
-          phase: attempt > 1 ? 'retrying' : 'requesting',
-        });
+        const roundStartedAt = now();
+        patchSample(
+          roundIndex,
+          {
+            state: 'requesting',
+            text: '',
+            parsedCount: 0,
+            elapsedMs: null,
+            ttftMs: null,
+            tokensPerSec: null,
+            errorText: null,
+          },
+          {
+            round: Math.min(totalRounds, Math.max(roundIndex, completedRounds + 1)),
+            totalRounds,
+            phase: attempt > 1 ? 'retrying' : 'requesting',
+          },
+        );
+
+        const handleDelta = ({ text, parsedCount: deltaParsed, ttftMs }) => {
+          if (roundSignal.aborted) return;
+          patchSample(
+            roundIndex,
+            {
+              state: 'streaming',
+              text: clipSampleText(text, 16_000),
+              parsedCount: Number.isFinite(deltaParsed) ? deltaParsed : countValidIntegers(text, engines),
+              ttftMs: Number.isFinite(ttftMs) ? ttftMs : null,
+              elapsedMs: Math.max(1, now() - roundStartedAt),
+            },
+            {
+              round: Math.min(totalRounds, Math.max(roundIndex, completedRounds + 1)),
+              totalRounds,
+              phase: 'streaming',
+            },
+          );
+        };
 
         try {
           let res;
           if (target.source === 'magpie') {
-            res = await runMagpieChallenge(target, promptItem, roundSignal, { skipRateLimited });
-            updateLane({
+            res = await runMagpieChallenge(target, promptItem, roundSignal, { skipRateLimited, onDelta: handleDelta });
+            pushLane({
               round: Math.min(totalRounds, Math.max(roundIndex, completedRounds + 1)),
               totalRounds,
               phase: 'verifying_route',
@@ -1275,15 +1345,37 @@ export function createScanner({
               prompt: promptItem.prompt,
               maxTokens: 4096,
               signal: roundSignal,
+              onDelta: handleDelta,
             });
           }
 
           const parsedCount = countValidIntegers(res.text, engines);
           const accepted = parsedCount >= minNumbers;
+          const roundTps =
+            Number.isFinite(res.tokensPerSec) && res.tokensPerSec > 0
+              ? res.tokensPerSec
+              : Number.isFinite(res.completionTokens) && res.completionTokens > 0 && Number.isFinite(res.latencyMs) && res.latencyMs > 0
+                ? Math.round((res.completionTokens / (res.latencyMs / 1000)) * 10) / 10
+                : null;
+          const roundState = res.truncatedStream ? 'capped' : 'done';
+          const safePrompt = clipSampleText(promptItem.prompt || '', 4_000);
+          const safeReply = clipSampleText(res.text || '', 16_000);
+
+          patchSample(roundIndex, {
+            state: roundState,
+            text: safeReply,
+            parsedCount,
+            elapsedMs: res.latencyMs ?? Math.max(1, now() - roundStartedAt),
+            ttftMs: Number.isFinite(res.ttftMs) ? res.ttftMs : null,
+            tokensPerSec: roundTps,
+            errorText: null,
+          });
+
           const outcome = {
             ok: true,
             valid: accepted,
             round: roundIndex,
+            promptItem,
             reply: {
               round: roundIndex,
               language: promptItem.language,
@@ -1298,8 +1390,12 @@ export function createScanner({
               minimumNumbers: minNumbers,
               parsedCount,
               accepted,
+              state: roundState,
+              prompt: safePrompt,
+              replyText: safeReply,
               latencyMs: res.latencyMs ?? null,
               ttftMs: res.ttftMs ?? null,
+              tokensPerSec: roundTps,
               httpStatus: res.httpStatus ?? 200,
               responseId: res.responseId ?? null,
               responseModel: res.responseModel ?? null,
@@ -1354,10 +1450,12 @@ export function createScanner({
         } catch (error) {
           const code = errorCode(error);
           if (signal?.aborted || (code === 'cancelled' && roundSignal.aborted)) {
+            patchSample(roundIndex, { state: 'stopped', elapsedMs: Math.max(1, now() - roundStartedAt) });
             return {
               ok: false,
               valid: false,
               round: roundIndex,
+              promptItem,
               abortedBySibling: !signal?.aborted && Boolean(limitAbortError),
               error,
               code: 'cancelled',
@@ -1373,11 +1471,17 @@ export function createScanner({
               limitAbortError = limitAbortError || error;
               roundAbort.abort();
             }
+            patchSample(roundIndex, {
+              state: 'rejected',
+              elapsedMs: Math.max(1, now() - roundStartedAt),
+              errorText: clipSampleText(error?.message || limitKind, 400),
+            });
             completedRounds += 1;
             return {
               ok: false,
               valid: false,
               round: roundIndex,
+              promptItem,
               abortedBySibling: false,
               error,
               code: limitKind,
@@ -1396,11 +1500,17 @@ export function createScanner({
             if (!roundSignal.aborted) continue;
           }
 
+          patchSample(roundIndex, {
+            state: 'rejected',
+            elapsedMs: Math.max(1, now() - roundStartedAt),
+            errorText: clipSampleText(error?.message || code, 400),
+          });
           completedRounds += 1;
           return {
             ok: false,
             valid: false,
             round: roundIndex,
+            promptItem,
             abortedBySibling: false,
             error,
             code,
@@ -1416,6 +1526,7 @@ export function createScanner({
         ok: false,
         valid: false,
         round: roundIndex,
+        promptItem,
         abortedBySibling: false,
         error: new ProbeError('internal_error'),
         code: 'internal_error',
@@ -1571,13 +1682,35 @@ export function createScanner({
       failedRounds.sort((a, b) => a.round - b.round);
 
       let plannedRounds = totalInitial;
-      const telemetryItems = (validResults.length > 0 ? [...validResults, ...lowIntResults] : [...lowIntResults]).sort(
-        (a, b) => a.round - b.round,
-      );
+      const telemetryByRound = new Map();
+      for (const item of validResults.length > 0 ? [...validResults, ...lowIntResults] : [...lowIntResults]) {
+        telemetryByRound.set(item.round, item.telemetry);
+      }
+      for (const item of errorResults) {
+        if (!telemetryByRound.has(item.round)) {
+          const live = liveSamples[item.round - 1];
+          telemetryByRound.set(item.round, {
+            round: item.round,
+            language: item.promptItem?.language || live?.language || 'multi',
+            expectedCount: item.promptItem?.expectedCount || live?.expectedCount || 300,
+            minimumNumbers: live?.minimumNumbers ?? minimumNumbersForPrompt(item.promptItem, protocol),
+            parsedCount: 0,
+            accepted: false,
+            state: item.code === 'cancelled' ? 'stopped' : 'rejected',
+            prompt: live?.prompt || clipSampleText(item.promptItem?.prompt || '', 4_000),
+            replyText: '',
+            latencyMs: live?.elapsedMs ?? null,
+            ttftMs: null,
+            tokensPerSec: null,
+            httpStatus: item.httpStatus ?? null,
+            errorText: live?.errorText || clipSampleText(item.error?.message || item.code, 400),
+          });
+        }
+      }
       const replies = activeResults.map(r => r.reply);
-      const roundTelemetry = telemetryItems.map(r => r.telemetry);
+      const roundTelemetry = [...telemetryByRound.values()].sort((a, b) => a.round - b.round);
 
-      updateLane({ round: replies.length, totalRounds: Math.max(plannedRounds, replies.length), phase: 'scoring' });
+      pushLane({ round: replies.length, totalRounds: Math.max(plannedRounds, replies.length), phase: 'scoring' });
       let scored = engines.scoreReplies({
         replies,
         expectedModel: target.expected,
@@ -1595,7 +1728,7 @@ export function createScanner({
           expectedModel: target.expected,
           usageFormat,
           signal,
-          onPhase: phase => updateLane({ round: replies.length, totalRounds: replies.length, phase }),
+          onPhase: phase => pushLane({ round: replies.length, totalRounds: replies.length, phase }),
           sendFn: (prompt, sig) =>
             target.source === 'magpie'
               ? gateway.probeTokenizer(target, { prompt, maxTokens: 4 }, sig)
@@ -1768,6 +1901,7 @@ export function createScanner({
       controller,
       running: new Map(),
       lanes: new Map(),
+      recentLanes: new Map(),
     });
 
     async function work() {
@@ -1844,15 +1978,19 @@ export function createScanner({
           async target => {
             batch.running.set(target.rowId, target.provider);
             const updateLane = patch => {
+              const prev = batch.lanes.get(target.rowId);
               batch.lanes.set(target.rowId, {
                 rowId: target.rowId,
                 accountId: target.accountId,
                 label: target.displayLabel ?? target.label,
+                baseLabel: stripPluginAliasTag(target.displayLabel ?? target.label) || (target.displayLabel ?? target.label),
                 provider: target.provider,
                 model: target.model,
-                round: patch.round ?? 1,
-                totalRounds: patch.totalRounds ?? 3,
-                phase: patch.phase ?? 'queued',
+                round: patch.round ?? prev?.round ?? 1,
+                totalRounds: patch.totalRounds ?? prev?.totalRounds ?? 3,
+                phase: patch.phase ?? prev?.phase ?? 'queued',
+                samples: patch.samples ?? prev?.samples ?? [],
+                done: Boolean(patch.done),
               });
             };
             updateLane({ round: 1, phase: 'queued' });
@@ -1880,6 +2018,20 @@ export function createScanner({
                 model: target.model,
                 expected: target.expected,
               });
+              const finalLane = batch.lanes.get(target.rowId);
+              if (finalLane) {
+                batch.recentLanes.set(target.rowId, {
+                  ...finalLane,
+                  phase: result.status === 'cancelled' ? 'stopped' : 'done',
+                  status: result.status,
+                  summaryZh: result.summaryZh || '',
+                  done: true,
+                });
+                while (batch.recentLanes.size > 12) {
+                  const firstKey = batch.recentLanes.keys().next().value;
+                  batch.recentLanes.delete(firstKey);
+                }
+              }
             } finally {
               batch.running.delete(target.rowId);
               batch.lanes.delete(target.rowId);
@@ -1950,6 +2102,7 @@ export function createScanner({
       pending: Math.max(0, total - completed - active.running.size),
       providers,
       lanes: [...active.lanes.values()],
+      recentLanes: [...(active.recentLanes?.values() ?? [])],
     };
   }
 
@@ -2359,6 +2512,7 @@ export function createScanner({
         language: typeof r?.language === 'string' ? r.language : undefined,
         expectedCount,
         expected_count: expectedCount,
+        prompt: typeof r?.prompt === 'string' ? clipSampleText(r.prompt, 4_000) : null,
         text: text.trim(),
       };
     });
@@ -2395,12 +2549,21 @@ export function createScanner({
       else if (!rawSummaryZh.startsWith('已识别')) rawSummaryZh = `已识别 · ${rawSummaryZh}`;
     }
     const summaryZh = redactSecrets(rawSummaryZh);
-    const roundsInfo = cleanReplies.map((r, i) => ({
-      round: r.round,
-      language: r.language ?? null,
-      expectedCount: r.expectedCount ?? null,
-      parsedCount: scored?.rounds?.[i]?.parsedCount ?? (typeof engines.parseIntegers === 'function' ? engines.parseIntegers(r.text).length : null),
-    }));
+    const roundsInfo = cleanReplies.map((r, i) => {
+      const parsedCount = scored?.rounds?.[i]?.parsedCount ?? (typeof engines.parseIntegers === 'function' ? engines.parseIntegers(r.text).length : null);
+      const minNumbers = minimumNumbersForPrompt(r, protocol);
+      return {
+        round: r.round,
+        language: r.language ?? null,
+        expectedCount: r.expectedCount ?? 300,
+        minimumNumbers: minNumbers,
+        parsedCount,
+        accepted: typeof parsedCount === 'number' ? parsedCount >= minNumbers : true,
+        state: 'done',
+        prompt: r.prompt ?? null,
+        replyText: clipSampleText(r.text, 16_000),
+      };
+    });
 
     const evidence = {
       engineMode,
@@ -2551,6 +2714,13 @@ export function createScanner({
       throw new ProbeError('invalid_request');
     }
     const { op } = input;
+
+    if (op === 'live') {
+      return {
+        active: active?.id ?? null,
+        progress: progress(),
+      };
+    }
 
     if (op === 'state') {
       await recoverBlocks();

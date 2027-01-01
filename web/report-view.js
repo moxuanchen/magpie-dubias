@@ -38,7 +38,7 @@ export async function copyTextSafe(text) {
   } finally {
     area.remove();
   }
-  if (!ok) throw new Error('浏览器限制剪贴板写入，请在预览弹窗中手动全选复制。');
+  if (!ok) throw new Error('浏览器限制剪贴板写入，请在预览区域手动全选复制。');
 }
 
 export function downloadFileSafe(filename, content, mimeType = 'text/plain;charset=utf-8') {
@@ -51,6 +51,25 @@ export function downloadFileSafe(filename, content, mimeType = 'text/plain;chars
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function formatQuickResultSummary(row, statusLabel) {
+  if (!row) return '';
+  const ev = row.evidence || {};
+  const db = ev.dubias || {};
+  const ens = ev.ensemble || {};
+  const target = row.expected || row.model || '盲测';
+  const label = row.baseLabel || row.label || row.accountId || '目标';
+  const top = db.predictionName || ens.topModelLabel || ens.topModel || db.prediction || '未知';
+  const prob = typeof db.probability === 'number' ? ` (${(db.probability * 100).toFixed(1)}%)` : '';
+  const statusText = typeof statusLabel === 'function' ? statusLabel(row.displayStatus || row.status) : (row.status || '');
+  const lines = [
+    `目标：${label} · ${target}`,
+    `结论：${statusText}`,
+    `最可能模型：${top}${prob}`,
+  ];
+  if (row.summaryZh) lines.push(`说明：${row.summaryZh}`);
+  return lines.join('\n');
 }
 
 const DIFF_KIND_LABELS = {
@@ -101,7 +120,6 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
   let cachedKey = '';
   let activeTab = 'markdown';
   let historyList = [];
-  let inlineRevision = 0;
 
   function cacheKey(runId, compareWithRunId, maskAccounts) {
     return `${runId}|${compareWithRunId || ''}|${maskAccounts ? '1' : '0'}`;
@@ -123,48 +141,6 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
     cachedFull = data;
     cachedKey = key;
     return data;
-  }
-
-  function renderInlineDiff(diff) {
-    const badge = el('diffInlineBadge');
-    badge.replaceChildren();
-    if (!diff || diff.comparison === 'no_baseline' || !diff.counts) {
-      badge.hidden = true;
-      return;
-    }
-    const c = diff.counts;
-    const parts = [];
-    if (c.newLuna) parts.push(['新增降智 ' + c.newLuna, 'luna']);
-    if (c.newMismatch) parts.push(['新增不符 ' + c.newMismatch, 'mismatch']);
-    if (c.recovered) parts.push(['已恢复 ' + c.recovered, 'match']);
-    if (c.persistentAnomaly) parts.push(['持续异常 ' + c.persistentAnomaly, 'review']);
-    if (!parts.length) {
-      badge.hidden = true;
-      return;
-    }
-    const prefix = document.createElement('span');
-    prefix.className = 'muted';
-    prefix.textContent = '较上轮变化：';
-    badge.append(prefix);
-    for (const [label, tone] of parts) {
-      badge.append(makePill(label, tone));
-    }
-    badge.hidden = false;
-  }
-
-  async function loadInlineDiff(run) {
-    const rev = ++inlineRevision;
-    const badge = el('diffInlineBadge');
-    badge.hidden = true;
-    badge.replaceChildren();
-    if (!run || !run.id || run.status === 'running') return;
-    try {
-      const data = await fetchExport(run.id, 'text');
-      if (rev !== inlineRevision) return;
-      if (data?.diff) renderInlineDiff(data.diff);
-    } catch {
-      // Non-blocking inline badge
-    }
   }
 
   function extractFormatContent(data, format) {
@@ -255,9 +231,9 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
     }
   }
 
-  function setDialogTab(tab) {
+  function setSubTab(tab) {
     activeTab = tab;
-    for (const btn of document.querySelectorAll('#reportDialog .modal-tab')) {
+    for (const btn of el('reportSubTabs').querySelectorAll('.modal-tab')) {
       btn.setAttribute('aria-selected', String(btn.dataset.tab === tab));
     }
     el('reportTabMarkdown').hidden = tab !== 'markdown';
@@ -265,8 +241,22 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
     el('reportTabDiff').hidden = tab !== 'diff';
   }
 
+  function setExportButtonsDisabled(disabled) {
+    for (const id of ['dialogCopyTextBtn', 'dialogDownloadJsonBtn', 'dialogDownloadCsvBtn', 'dialogCopyMdBtn']) {
+      el(id).disabled = disabled;
+    }
+  }
+
   async function renderPreviewData() {
-    if (!activeRunId) return;
+    if (!activeRunId) {
+      setExportButtonsDisabled(true);
+      el('reportDialogSub').textContent = '完成至少一次检测后可在此预览并导出汇报。';
+      el('reportMarkdownPre').textContent = '暂无检测批次。';
+      el('reportTextPre').textContent = '暂无检测批次。';
+      renderDiffPane(null);
+      return;
+    }
+    setExportButtonsDisabled(false);
     el('reportMarkdownPre').textContent = '正在生成汇报…';
     el('reportTextPre').textContent = '正在生成摘要…';
     try {
@@ -321,12 +311,9 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
     }
   }
 
-  // Bind dialog events
-  for (const btn of document.querySelectorAll('#reportDialog .modal-tab')) {
-    btn.addEventListener('click', () => setDialogTab(btn.dataset.tab));
+  for (const btn of el('reportSubTabs').querySelectorAll('.modal-tab')) {
+    btn.addEventListener('click', () => setSubTab(btn.dataset.tab));
   }
-  el('closeReportDialogBtn').addEventListener('click', () => el('reportDialog').close());
-  el('doneReportDialogBtn').addEventListener('click', () => el('reportDialog').close());
   el('reportMaskAccounts').addEventListener('change', () => {
     cachedFull = null;
     void renderPreviewData();
@@ -345,26 +332,16 @@ export function createReportController({ el, send, formatTime, statusLabel, batc
     copyText: runId => copyFormat(runId, 'text', '纯文本摘要'),
     exportJson: runId => downloadFormat(runId, 'json'),
     exportCsv: runId => downloadFormat(runId, 'csv'),
-    loadInlineDiff,
     invalidateCache() {
       cachedFull = null;
       cachedKey = '';
     },
-    async openPreview(runId, runs = [], initialTab = 'markdown') {
-      if (!runId) return;
-      activeRunId = runId;
+    async loadForSettings(runId, runs = [], initialTab = null) {
+      activeRunId = runId || '';
       historyList = runs;
       cachedFull = null;
-      populateBaselineOptions(runId, historyList);
-      setDialogTab(initialTab);
-      const dlg = el('reportDialog');
-      const modalBody = dlg.querySelector?.('.modal-body');
-      if (modalBody && typeof modalBody.scrollTop === 'number') modalBody.scrollTop = 0;
-      for (const id of ['reportMarkdownPre', 'reportTextPre']) {
-        const pre = el(id);
-        if (pre && typeof pre.scrollTop === 'number') pre.scrollTop = 0;
-      }
-      dlg.showModal();
+      populateBaselineOptions(activeRunId, historyList);
+      if (initialTab) setSubTab(initialTab);
       await renderPreviewData();
     },
   };

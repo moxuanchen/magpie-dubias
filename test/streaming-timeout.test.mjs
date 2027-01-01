@@ -436,8 +436,13 @@ test('gateway.js SSE streaming: chunked delta assembly, true ttftMs < latencyMs,
   try {
     const gw = createGateway({ url: srv.addr, secret: 's'.repeat(43) });
 
-    // 1a. Full SSE streaming happy path
-    const sseRes = await gw.probe(target, { prompt: 'Output 128 integers 1..355.' });
+    // 1a. Full SSE streaming happy path + real-time onDelta callbacks
+    const deltaSnapshots = [];
+    const sseRes = await gw.probe(target, { prompt: 'Output 128 integers 1..355.' }, undefined, {
+      onDelta: snap => deltaSnapshots.push(snap),
+    });
+    assert.ok(deltaSnapshots.length >= 1, 'SSE stream must invoke onDelta callback during streaming');
+    assert.ok(deltaSnapshots[0].text.length > 0 && deltaSnapshots[0].parsedCount > 0, 'onDelta provides incremental text and parsedCount');
     assert.equal(sseRes.streamed, true);
     assert.equal(sseRes.truncatedStream, false);
     assert.equal(sseRes.text, fullText);
@@ -1699,11 +1704,17 @@ test('scanner.js graceful partial-round scoring: Round 1 & 2 succeed (310 ints),
           engineMode: 'dubias',
           protocol: 'multilingual3',
         });
+        const liveMid = await scanner.dispatch({ op: 'live' });
+        assert.equal(liveMid.active, started.runId);
+        assert.ok(liveMid.progress, 'op: live must return active progress snapshot');
         const det = await waitForScannerRun(scanner, started.runId);
         const row = det.rows[0];
         assert.equal(row.status, 'review');
         assert.equal(row.reason, 'insufficient_integers');
         assert.equal(row.evidence.partialRounds, undefined);
+        assert.equal(row.evidence.rounds.length, 3);
+        assert.ok(row.evidence.rounds[0].prompt.length > 10, 'Persisted round telemetry must retain prompt text');
+        assert.equal(row.evidence.rounds[0].replyText, '1, 2, 3, 4, 5, 6');
       } finally {
         scanner.stop();
         store.close();

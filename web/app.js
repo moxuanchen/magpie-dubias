@@ -1,7 +1,14 @@
-import { createToastManager, copyTextSafe, createReportController } from './report-view.js';
+import { createToastManager, copyTextSafe, createReportController, formatQuickResultSummary } from './report-view.js';
 import { createDetailController, createBankController } from './detail-modal.js';
 import { initLiquidGlass } from './liquid-glass.js';
 import { initDropdowns, syncDropdown } from './fl-dropdown.js';
+import {
+  createSampleCard,
+  patchSampleCard,
+  renderSampleStrip,
+  renderResultHero,
+  extractRowSamples,
+} from './sample-cards.js';
 
 const el = id => document.getElementById(id);
 const pageKey = document.querySelector('meta[name="magpie-dubias-page"]')?.content || '';
@@ -27,9 +34,13 @@ const STATUS_LABELS = {
 const PHASE_LABELS = {
   queued: '排队',
   requesting: '请求中',
-  verifying_route: '核验',
-  scoring: '评分',
+  streaming: '生成中',
+  retrying: '重试中',
+  verifying_route: '核验中',
+  scoring: '计算中',
   tokenizer_probe: '分词探针',
+  done: '已完成',
+  stopped: '已停止',
 };
 
 const ENGINE_MODE_LABELS = {
@@ -304,6 +315,13 @@ let externalQueue = [];
 
 // Tab 3 (Manual Blind Test) state
 let lastManualScore = null;
+let manualPromptsLoaded = false;
+
+// Live Streaming Stage state
+let focusedLaneRowId = null;
+let livePollTimer = null;
+let livePollInFlight = false;
+let activeSettingsTab = 'general';
 
 // Results state
 let selectedRunId = '';
@@ -362,16 +380,37 @@ const bankCtrl = createBankController({
 });
 
 // =========================================================================
-// Header Modals & Status
+// Header Modals, Settings Tabs & Status
 // =========================================================================
+function setSettingsTab(tab) {
+  activeSettingsTab = tab;
+  for (const btn of el('settingsTabs').querySelectorAll('.modal-tab')) {
+    btn.setAttribute('aria-selected', String(btn.dataset.settingsTab === tab));
+  }
+  el('settingsPaneGeneral').hidden = tab !== 'general';
+  el('settingsPaneAppearance').hidden = tab !== 'appearance';
+  el('settingsPaneSchedule').hidden = tab !== 'schedule';
+  el('settingsPaneMaintenance').hidden = tab !== 'maintenance';
+  const dlgBody = el('settingsDialog').querySelector?.('.modal-body');
+  if (dlgBody && typeof dlgBody.scrollTop === 'number') dlgBody.scrollTop = 0;
+  if (tab === 'schedule') void bankCtrl.refresh();
+  if (tab === 'maintenance') void reportCtrl.loadForSettings(selectedRunId, appState?.history || []);
+}
+
+el('settingsTabs').addEventListener('click', event => {
+  const btn = event.target.closest('.modal-tab');
+  if (!btn?.dataset.settingsTab) return;
+  setSettingsTab(btn.dataset.settingsTab);
+});
+
 el('dismissNoticeBtn').addEventListener('click', () => showNotice(''));
-el('openSettingsBtn').addEventListener('click', () => el('settingsDialog').showModal());
+el('openSettingsBtn').addEventListener('click', () => {
+  el('settingsDialog').showModal();
+  if (activeSettingsTab === 'schedule') void bankCtrl.refresh();
+  if (activeSettingsTab === 'maintenance') void reportCtrl.loadForSettings(selectedRunId, appState?.history || []);
+});
 el('closeSettingsDialogBtn').addEventListener('click', () => el('settingsDialog').close());
 el('doneSettingsDialogBtn').addEventListener('click', () => el('settingsDialog').close());
-
-el('openScheduleBtn').addEventListener('click', () => el('scheduleDialog').showModal());
-el('closeScheduleDialogBtn').addEventListener('click', () => el('scheduleDialog').close());
-el('doneScheduleDialogBtn').addEventListener('click', () => el('scheduleDialog').close());
 
 el('copyAdminKeyHintBtn').addEventListener('click', async () => {
   const hint = el('adminKeyPathHint').textContent || 'magpie-dubias/admin-key';
@@ -386,18 +425,15 @@ el('copyAdminKeyHintBtn').addEventListener('click', async () => {
 function renderHeaderStatus(state) {
   const conn = el('connectionBadge');
   const gw = el('gatewayBadge');
-  const admin = el('adminBadge');
 
   if (!state) {
     conn.hidden = false;
     conn.dataset.status = 'unavailable';
     conn.textContent = '连接断开';
     gw.hidden = true;
-    admin.hidden = true;
     return;
   }
 
-  // Merge connection + gateway into a single calm status pill when connected
   conn.hidden = true;
   conn.dataset.status = 'connected';
   conn.textContent = '已连接';
@@ -405,14 +441,10 @@ function renderHeaderStatus(state) {
   const reachable = Boolean(state?.gateway?.reachable);
   gw.hidden = false;
   gw.dataset.status = reachable ? 'connected' : 'unavailable';
-  gw.textContent = reachable ? '网关正常' : '网关断开';
+  gw.textContent = reachable ? '已连接' : '网关断开';
   gw.title = state?.gateway?.error || state?.gateway?.url || '插件与 Magpie 网关已连接';
 
   const canManage = Boolean(state?.manage);
-  admin.hidden = false;
-  admin.dataset.status = canManage ? 'manage' : 'readonly';
-  admin.textContent = canManage ? '可管理' : '只读';
-
   const settingsAdminPill = el('settingsAdminPill');
   settingsAdminPill.textContent = canManage ? '可管理启停' : '只读检测模式';
   settingsAdminPill.dataset.status = canManage ? 'match' : 'review';
@@ -434,6 +466,7 @@ el('workTabs').addEventListener('click', event => {
   el('panelManual').hidden = tab !== 'manual';
   appearance.updateWorkTabsLens(true);
   if (tab === 'external' && !externalProfiles.length) safe(loadExternalProfiles);
+  if (tab === 'manual' && !manualPromptsLoaded) safe(() => loadManualChallenge(false));
 });
 
 // =========================================================================
@@ -446,13 +479,7 @@ function syncEngineUi() {
   el('skipRateLimited').checked = skipRateLimited;
   el('autoNote').checked = autoNote;
   el('syncMagpieAlias').checked = syncMagpieAlias;
-  el('extTokenizerProbe').checked = tokenizerProbe;
 }
-
-el('extTokenizerProbe').addEventListener('change', () => {
-  tokenizerProbe = el('extTokenizerProbe').checked;
-  syncEngineUi();
-});
 
 el('saveSettingsBtn').addEventListener('click', () => {
   perform(async () => {
@@ -845,8 +872,14 @@ function deleteSavedGroup(id) {
   });
 }
 
-el('saveAccountGroupBtn').addEventListener('click', () => openSaveGroupDialog('account'));
-el('saveModelGroupBtn').addEventListener('click', () => openSaveGroupDialog('model'));
+el('saveAccountGroupBtn').addEventListener('click', () => {
+  if (el('settingsDialog').open) el('settingsDialog').close();
+  openSaveGroupDialog('account');
+});
+el('saveModelGroupBtn').addEventListener('click', () => {
+  if (el('settingsDialog').open) el('settingsDialog').close();
+  openSaveGroupDialog('model');
+});
 el('closeGroupDialogBtn').addEventListener('click', () => el('groupDialog').close());
 el('cancelGroupBtn').addEventListener('click', () => el('groupDialog').close());
 el('groupNameInput').addEventListener('keydown', e => {
@@ -1527,12 +1560,15 @@ function updateEstimateDisplay() {
     return;
   }
   if (!lastEstimate) {
-    estEl.textContent = accountsLoaded ? '计算范围中…' : '读取范围中…';
+    estEl.textContent = accountsLoaded ? '准备就绪…' : '读取范围中…';
     return;
   }
   const est = lastEstimate;
-  const skipTxt = est.skippedExhausted ? ` · 跳过 ${est.skippedExhausted}` : '';
-  estEl.textContent = `${est.accounts} 账号 · ${est.supported} 组合 · ~${est.estimatedRequests} 请求${skipTxt}`;
+  const modelCnt = chosenModels === null
+    ? modelOptions.filter(m => m.supported !== false).length
+    : chosenModels.size;
+  const skipTxt = est.skippedExhausted ? ` · 自动跳过 ${est.skippedExhausted} 个额度已用完` : '';
+  estEl.textContent = `已选 ${est.accounts} 个账号 · ${modelCnt} 个模型${skipTxt}`;
 }
 
 async function loadPreview() {
@@ -1608,6 +1644,7 @@ el('recheckDisabledBtn').addEventListener('click', () => {
       includeExhausted,
     });
     showToast('已启动未启用账号复检', 'success');
+    if (el('settingsDialog').open) el('settingsDialog').close();
     await openRun(res.runId);
   });
 });
@@ -1624,6 +1661,7 @@ function cancelActiveRun() {
 }
 el('cancelScanBtn').addEventListener('click', cancelActiveRun);
 el('extCancelBtn').addEventListener('click', cancelActiveRun);
+el('liveStopBtn').addEventListener('click', cancelActiveRun);
 
 // =========================================================================
 // Tab 2: External API / Relay Detection
@@ -1830,6 +1868,7 @@ function renderExternalModels() {
     }));
     if (prevScrollTop !== null) grid.scrollTop = prevScrollTop;
   }
+  el('extModelTools').hidden = probedExternalModels.length === 0;
   el('extSelectSupportedBtn').disabled = !probedExternalModels.some(m => m.supported);
   el('extClearModelsBtn').disabled = chosenExternalModels.size === 0;
 }
@@ -1986,80 +2025,48 @@ el('extRunQueueBtn').addEventListener('click', () => {
 });
 
 // =========================================================================
-// Tab 3: Manual Blind Test (No Key)
+// Tab 3: Manual Blind Test (Dubias 3-Column SampleCard Grid)
 // =========================================================================
-function countParsedIntegers(text, range = [1, 355]) {
-  const matches = String(text || '').match(/-?\d+/g) || [];
-  const [min, max] = Array.isArray(range) && range.length === 2 ? range : [1, 355];
-  let valid = 0;
-  for (const m of matches) {
-    const n = Number(m);
-    if (Number.isInteger(n) && n >= min && n <= max) valid++;
-  }
-  return valid;
-}
-
 function renderManualPrompts(challenge) {
   const container = el('manualPromptsContainer');
   container.replaceChildren();
   el('manualResultCard').hidden = true;
-  if (!challenge?.prompts?.length) { el('manualSubmitBar').hidden = true; return; }
+  if (!challenge?.prompts?.length) return;
+  manualPromptsLoaded = true;
 
-  for (const p of challenge.prompts) {
-    const card = document.createElement('div');
-    card.className = 'prompt-card';
-    const head = document.createElement('div');
-    head.className = 'prompt-card-head';
-    const title = document.createElement('strong');
-    title.textContent = `第 ${p.round} 轮 · ${p.language || 'multi'} (${p.expectedCount || 300} 整数)`;
-    const copyBtn = document.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.className = 'compact-btn accent';
-    copyBtn.textContent = '复制提示词';
-    copyBtn.addEventListener('click', async () => {
-      try { await copyTextSafe(p.prompt); showToast(`已复制第 ${p.round} 轮提示词`, 'success'); }
-      catch (err) { showToast(err.message || '复制失败', 'error'); }
+  challenge.prompts.forEach((p, idx) => {
+    const sampleObj = {
+      round: p.round ?? (idx + 1),
+      language: p.language || 'multi',
+      expectedCount: p.expectedCount || 300,
+      minimumNumbers: p.minimumNumbers || Math.max(80, Math.ceil((p.expectedCount || 300) * 0.55)),
+      range: p.range || [1, 355],
+      prompt: p.prompt || '',
+      text: '',
+      state: 'idle',
+    };
+    const card = createSampleCard(sampleObj, {
+      index: idx,
+      mode: 'manual',
+      editable: true,
+      showToast,
     });
-    head.append(title, copyBtn);
-
-    const pre = document.createElement('pre');
-    pre.className = 'prompt-pre mono';
-    pre.textContent = p.prompt;
-
-    const meta = document.createElement('div');
-    meta.className = 'reply-meta-row';
-    const counter = document.createElement('span');
-    counter.className = 'mono muted';
-    counter.textContent = '0 整数';
-    meta.append(document.createTextNode('粘贴回答：'), counter);
-
-    const area = document.createElement('textarea');
-    area.className = 'mono ext-textarea manual-reply-input';
-    area.rows = 3;
-    area.dataset.round = String(p.round);
-    area.dataset.language = p.language || '';
-    area.dataset.expectedCount = String(p.expectedCount || 128);
-    area.placeholder = '粘贴完整回答…';
-    area.addEventListener('input', () => {
-      counter.textContent = `${countParsedIntegers(area.value, p.range)} / ${p.expectedCount || 128}`;
-    });
-
-    card.append(head, pre, meta, area);
     container.append(card);
-  }
-  el('manualSubmitBar').hidden = false;
+  });
+}
+
+async function loadManualChallenge(notify = true) {
+  const data = await send('manualChallenge', {
+    engineMode: 'dubias',
+    protocol: 'multilingual3',
+    expectedModel: el('manualExpectedModel').value.trim() || undefined,
+  });
+  renderManualPrompts(data);
+  if (notify) showToast('已更换 3 条提示词', 'success');
 }
 
 el('generateChallengeBtn').addEventListener('click', () => {
-  perform(async () => {
-    const data = await send('manualChallenge', {
-      engineMode: 'dubias',
-      protocol: 'multilingual3',
-      expectedModel: el('manualExpectedModel').value.trim() || undefined,
-    });
-    renderManualPrompts(data);
-    showToast(`已生成 ${data.prompts?.length || 0} 条探针`, 'success');
-  });
+  perform(() => loadManualChallenge(true));
 });
 
 el('clearManualRepliesBtn').addEventListener('click', () => {
@@ -2073,42 +2080,34 @@ el('clearManualRepliesBtn').addEventListener('click', () => {
 function renderInstantManualResult(res) {
   lastManualScore = res;
   const row = res.row || {};
-  const ev = row.evidence || {};
   const verdict = rowVerdictInfo(row);
-  const pill = el('manualResultPill');
-  pill.textContent = verdict.label;
-  pill.dataset.status = verdict.status;
-  el('manualResultSummary').textContent = row.summaryZh || ev.ensemble?.summaryZh || '评分完成';
-
-  const grid = el('manualResultEngines');
-  grid.replaceChildren();
-  const db = ev.dubias;
-  const pairs = [
-    ['最佳预测', db?.available ? (db.predictionName || db.prediction || '—') : '—'],
-    ['闭集概率', db?.available && typeof db.probability === 'number' ? pct(db.probability) : '—'],
-    ['WASM 重排', db?.available ? (db.rerankUsed ? '已启用' : '未启用') : '—'],
-    ['预期排名', db?.available && db.expectedRank ? `第 ${db.expectedRank} 位` : '—'],
-  ];
-  for (const [k, v] of pairs) {
-    const item = document.createElement('div');
-    item.className = 'kv-item';
-    const kl = document.createElement('span');
-    kl.className = 'kv-item-label';
-    kl.textContent = k;
-    const kv = document.createElement('span');
-    kv.className = 'kv-item-value mono';
-    kv.textContent = v;
-    item.append(kl, kv);
-    grid.append(item);
-  }
+  const samples = extractRowSamples(row);
+  renderSampleStrip(el('manualResultStrip'), samples, { expandedIndex: null, showToast });
+  renderResultHero(el('manualResultHero'), row, {
+    verdictInfo: verdict,
+    onCopyResult: async r => {
+      try {
+        await copyTextSafe(formatQuickResultSummary(r, statusLabel));
+        showToast('已复制检测结果', 'success');
+      } catch (err) {
+        showToast(err.message || '复制失败', 'error');
+      }
+    },
+  });
   el('manualResultCard').hidden = false;
 }
 
 async function submitManualReplies() {
   const replies = [...document.querySelectorAll('.manual-reply-input')]
-    .map(a => ({ round: Number(a.dataset.round), language: a.dataset.language || undefined, expectedCount: Number(a.dataset.expectedCount) || 300, text: a.value.trim() }))
+    .map(a => ({
+      round: Number(a.dataset.round),
+      language: a.dataset.language || undefined,
+      expectedCount: Number(a.dataset.expectedCount) || 300,
+      prompt: a.dataset.prompt || undefined,
+      text: a.value.trim(),
+    }))
     .filter(r => r.text.length > 0);
-  if (!replies.length) throw new Error('请粘贴至少 1 条回答');
+  if (!replies.length) throw new Error('请至少粘贴 1 条模型回答');
   const saveToHistory = el('manualSaveHistory').checked;
   const res = await send('manualScore', {
     label: el('manualLabel').value.trim() || '手动盲测',
@@ -2119,7 +2118,7 @@ async function submitManualReplies() {
     saveToHistory,
   });
   renderInstantManualResult(res);
-  showToast('评分完成', 'success');
+  showToast('识别完成', 'success');
   if (saveToHistory && res.runId) await openRun(res.runId);
 }
 
@@ -2129,113 +2128,137 @@ el('openManualDetailBtn').addEventListener('click', () => {
 });
 
 // =========================================================================
-// Live Progress Panel
+// Live Sampling Stage (Dubias API Mode: 3-Column Prompts + Live Replies)
 // =========================================================================
+function buildPlaceholderSamples() {
+  return [1, 2, 3].map(round => ({
+    round,
+    expectedCount: 300,
+    minimumNumbers: 165,
+    prompt: '',
+    text: '',
+    parsedCount: 0,
+    state: 'pending',
+  }));
+}
+
 function renderLiveProgress(progress) {
-  const panel = el('liveScanPanel');
-  panel.hidden = !progress;
-  if (!progress) return;
-  const { total = 0, completed = 0, running = 0, pending = 0, engineMode: em, lanes = [], providers = [] } = progress;
-  el('liveEngineBadge').textContent = ENGINE_MODE_LABELS[em] || em || '';
-  el('liveSummary').textContent = total ? `进行 ${running} · 完成 ${completed}/${total} · 排队 ${pending}` : '准备中…';
+  const stage = el('liveSampleStage');
+  stage.hidden = !progress;
+  if (!progress) {
+    focusedLaneRowId = null;
+    el('liveSampleGrid').replaceChildren();
+    el('liveLaneTabs').replaceChildren();
+    el('liveLaneTabs').hidden = true;
+    return;
+  }
+
+  const { total = 0, completed = 0, running = 0, lanes = [], recentLanes = [] } = progress;
+  el('liveTitle').textContent = total > 1 ? `正在批量检测` : '正在检测';
+  el('liveSummary').textContent = total
+    ? `已完成 ${completed}/${total}${running ? ` · 进行中 ${running}` : ''}`
+    : '准备中…';
   const bar = el('liveBar');
   bar.max = total || 1;
   bar.value = completed;
 
-  const list = el('liveLanes');
-  if (lanes.length) {
-    list.replaceChildren(...lanes.map(lane => {
-      const li = document.createElement('li');
-      li.className = 'lane-card';
-      const top = document.createElement('div');
-      top.className = 'lane-top';
-      const acc = document.createElement('span');
-      acc.className = 'lane-account';
-      acc.textContent = lane.baseLabel || lane.label || lane.accountId || '通道';
-      const ph = document.createElement('span');
-      ph.className = 'lane-phase';
-      ph.textContent = PHASE_LABELS[lane.phase] || lane.phase || '进行中';
-      top.append(acc, ph);
+  // Combine active lanes + recently finished lanes so multi-target tabs never vanish mid-watch
+  const laneMap = new Map();
+  for (const lane of recentLanes) laneMap.set(lane.rowId, lane);
+  for (const lane of lanes) laneMap.set(lane.rowId, lane);
+  const allLanes = [...laneMap.values()];
 
-      const meta = document.createElement('div');
-      meta.className = 'lane-meta mono';
-      meta.append(document.createTextNode(lane.model || '—'));
-      const rd = document.createElement('span');
-      rd.textContent = lane.totalRounds ? `${lane.round || 1}/${lane.totalRounds}` : '';
-      meta.append(rd);
+  if (!allLanes.some(l => l.rowId === focusedLaneRowId)) {
+    const firstActive = lanes[0] || allLanes[0] || null;
+    focusedLaneRowId = firstActive?.rowId ?? null;
+  }
+  const activeLane = allLanes.find(l => l.rowId === focusedLaneRowId) || allLanes[0] || null;
 
-      const pb = document.createElement('progress');
-      pb.max = lane.totalRounds || 1;
-      pb.value = Math.min(lane.totalRounds || 1, lane.round || 0);
-      li.append(top, meta, pb);
-      return li;
+  const tabsEl = el('liveLaneTabs');
+  if (allLanes.length > 1) {
+    tabsEl.hidden = false;
+    tabsEl.replaceChildren(...allLanes.map(lane => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.role = 'tab';
+      btn.className = 'live-lane-tab';
+      btn.setAttribute('aria-selected', String(lane.rowId === activeLane?.rowId));
+      btn.dataset.done = String(Boolean(lane.done));
+      const labelTxt = lane.baseLabel || lane.label || lane.accountId || '目标';
+      const phaseTxt = PHASE_LABELS[lane.phase] || lane.phase || '';
+      btn.textContent = `${labelTxt} · ${lane.model || '—'}${phaseTxt ? ` (${phaseTxt})` : ''}`;
+      btn.addEventListener('click', () => {
+        focusedLaneRowId = lane.rowId;
+        renderLiveProgress(progress);
+      });
+      return btn;
     }));
   } else {
-    list.replaceChildren(...providers.map(p => {
-      const li = document.createElement('li');
-      li.className = 'lane-card';
-      const top = document.createElement('div');
-      top.className = 'lane-top';
-      const title = document.createElement('strong');
-      title.textContent = p.provider || '通道';
-      const cnt = document.createElement('span');
-      cnt.className = 'muted mono';
-      cnt.textContent = `${p.completed}/${p.total}`;
-      top.append(title, cnt);
-      const pb = document.createElement('progress');
-      pb.max = p.total || 1;
-      pb.value = p.completed || 0;
-      li.append(top, pb);
-      return li;
-    }));
+    tabsEl.hidden = true;
+    tabsEl.replaceChildren();
+  }
+
+  const samples = Array.isArray(activeLane?.samples) && activeLane.samples.length
+    ? activeLane.samples
+    : buildPlaceholderSamples();
+  const grid = el('liveSampleGrid');
+  const currentKey = String(activeLane?.rowId ?? 'init');
+  const canPatch = grid.dataset.laneKey === currentKey && grid.children.length === samples.length;
+
+  if (canPatch) {
+    samples.forEach((sample, idx) => {
+      patchSampleCard(grid.children[idx], sample);
+    });
+  } else {
+    grid.dataset.laneKey = currentKey;
+    grid.replaceChildren(...samples.map((sample, idx) =>
+      createSampleCard(sample, { index: idx, mode: 'api', editable: false, showToast }),
+    ));
   }
 }
 
+function syncLivePolling(activeId) {
+  if (!activeId) {
+    if (livePollTimer) {
+      clearInterval(livePollTimer);
+      livePollTimer = null;
+    }
+    return;
+  }
+  if (livePollTimer) return;
+  livePollTimer = setInterval(() => {
+    if (document.hidden || livePollInFlight) return;
+    livePollInFlight = true;
+    safe(async () => {
+      try {
+        const res = await send('live', {}, 8_000);
+        if (res.active && res.progress) {
+          renderLiveProgress(res.progress);
+        } else {
+          syncLivePolling(null);
+          await refreshState();
+        }
+      } catch {
+        // Fallback to regular state poll
+      } finally {
+        livePollInFlight = false;
+      }
+    });
+  }, 260);
+}
+
 // =========================================================================
-// Shared Results Workbench (Restrained 6-Column Table)
+// Results Workbench (Single Direct Dubias View / Multi-Item Clean Table)
 // =========================================================================
 function renderKpis(run) {
-  const hasRun = Boolean(run);
-  el('kpiStrip').hidden = !hasRun;
-
-  const c = run?.counts || {};
-  const m = run?.metrics || {};
-  const total = run?.total || 0;
-  const match = c.match || 0;
-  const close = c.close || 0;
-  const luna = c.luna || 0;
-  const mismatch = c.mismatch || 0;
-  const skipAbnormal = (c.skipped || 0) + (c.review || 0) + (c.failed || 0);
-
-  el('kpiTotal').textContent = String(total);
-  el('kpiMatch').textContent = String(match);
-  el('kpiClose').textContent = String(close);
-  el('kpiLuna').textContent = String(luna);
-  el('kpiMismatch').textContent = String(mismatch);
-  el('kpiReviewFailed').textContent = String(skipAbnormal);
-
-  const latencyText = typeof m.avgLatencyMs === 'number' && m.avgLatencyMs > 0
-    ? `${Math.round(m.avgLatencyMs)}ms${m.avgTokensPerSec ? ` · ${m.avgTokensPerSec.toFixed(0)}t/s` : ''}`
-    : '';
-  el('kpiLatency').textContent = latencyText;
-  el('kpiLatency').hidden = !latencyText;
-
-  const matchRateText = total ? `${((match / total) * 100).toFixed(0)}%` : '';
-  el('kpiMatchRate').textContent = matchRateText;
-  el('kpiMatchRate').hidden = !matchRateText;
-
-  const agreeText = c.skipped ? `跳过 ${c.skipped}` : '';
-  el('kpiAgreement').textContent = agreeText;
-  el('kpiAgreement').hidden = !agreeText;
-
   const metaEl = el('runMetaSummary');
   if (run) {
+    const c = run.counts || {};
+    const total = run.total || 0;
     const done = total - (c.pending || 0);
     metaEl.textContent = [
       statusLabel(run.status),
-      `${done}/${total}`,
-      ENGINE_MODE_LABELS[run.engineMode] || run.engineMode,
-      m.totalTokens ? `${m.totalTokens} tok` : '',
+      total > 1 ? `${done}/${total}` : '',
       run.reason ? describeReason(run.reason) : '',
     ].filter(Boolean).join(' · ');
     metaEl.hidden = false;
@@ -2245,16 +2268,13 @@ function renderKpis(run) {
   } else {
     metaEl.textContent = '';
     metaEl.hidden = true;
-    const diffBadge = el('diffInlineBadge');
-    diffBadge.hidden = true;
-    diffBadge.replaceChildren();
   }
 }
 
 function updateFilterPillCounts(run, statusOptions) {
-  const hasRun = Boolean(run);
-  el('statusFilterPills').hidden = !hasRun;
-  el('filterActionBar').hidden = !hasRun;
+  const isBatch = Boolean(run && (run.total || 0) > 1);
+  el('statusFilterPills').hidden = !isBatch;
+  el('filterActionBar').hidden = !isBatch;
 
   const countsMap = {};
   if (Array.isArray(statusOptions)) {
@@ -2343,16 +2363,60 @@ function buildTableRenderSig(hasRun) {
   return `${head}#${rowsSig}`;
 }
 
+function renderSingleDirectResult(row) {
+  const singleView = el('singleResultView');
+  const batchView = el('batchResultView');
+  singleView.hidden = false;
+  batchView.hidden = true;
+
+  const verdict = rowVerdictInfo(row);
+  const samples = extractRowSamples(row);
+  renderSampleStrip(el('singleSampleStrip'), samples, { expandedIndex: null, showToast });
+  renderResultHero(el('singleResultHero'), row, {
+    verdictInfo: verdict,
+    canRerun: canRerunRow(row),
+    onRerun: r => rerunRows([r]),
+    onCopyResult: async r => {
+      try {
+        await copyTextSafe(formatQuickResultSummary(r, statusLabel));
+        showToast('已复制检测结果', 'success');
+      } catch (err) {
+        showToast(err.message || '复制失败', 'error');
+      }
+    },
+  });
+  el('openSingleDetailBtn').onclick = () => detailCtrl.open(row, { canRerun: canRerunRow(row), openTech: true });
+}
+
 function renderTable() {
   const tableRegion = el('tableRegion');
   const tbody = el('resultRows');
   const hasRun = Boolean(selectedRunId && shownRun);
-  const sig = buildTableRenderSig(hasRun);
-  if (sig === lastTableRenderSig && tbody.children.length > 0) {
+  const showDirectSingle = Boolean(
+    hasRun &&
+    shownRun.status !== 'running' &&
+    (shownRun.total || shownRows.length) === 1 &&
+    shownRows.length === 1 &&
+    statusFilter === 'all' &&
+    shownRows[0].status !== 'pending',
+  );
+
+  const sig = `${showDirectSingle ? 'single' : 'batch'}|` + buildTableRenderSig(hasRun);
+  if (sig === lastTableRenderSig && (showDirectSingle || tbody.children.length > 0)) {
     updateButtons();
     return;
   }
   lastTableRenderSig = sig;
+
+  if (showDirectSingle) {
+    renderSingleDirectResult(shownRows[0]);
+    updateButtons();
+    return;
+  }
+
+  el('singleResultView').hidden = true;
+  el('batchResultView').hidden = false;
+
   const prevScrollLeft = typeof tableRegion.scrollLeft === 'number' ? tableRegion.scrollLeft : null;
   tbody.replaceChildren();
   const thead = tableRegion.querySelector('thead');
@@ -2380,6 +2444,10 @@ function renderTable() {
     const checked = selectedRowIds.has(row.id);
     tr.dataset.rowId = row.id;
     tr.dataset.selected = String(checked);
+    tr.addEventListener('click', event => {
+      if (event.target.closest('button, input, label, a')) return;
+      detailCtrl.open(row, { canRerun: canRerunRow(row) });
+    });
 
     const cleanLabel = displayAccountLabel(row);
     const fullAlias = getSyncedAlias(row);
@@ -2501,7 +2569,7 @@ function renderTable() {
     ops.className = 'row-ops';
     const detailBtn = document.createElement('button');
     detailBtn.type = 'button';
-    detailBtn.textContent = '详情';
+    detailBtn.textContent = '查看回答';
     detailBtn.addEventListener('click', () => detailCtrl.open(row, { canRerun: canRerunRow(row) }));
     ops.append(detailBtn);
     if (canRerunRow(row)) {
@@ -2531,7 +2599,6 @@ function updateButtons() {
 
   const disabledAccountCount = accountOptions.filter(a => !a.enabled).length;
   const showRecheck = accountsLoaded && disabledAccountCount > 0;
-  el('recheckDisabledBtn').hidden = !showRecheck;
   el('recheckDisabledBtn').disabled = !showRecheck || busy || Boolean(active) || !appState?.gateway?.reachable || noModelsPicked;
   el('recheckDisabledBtn').textContent = disabledAccountCount > 0 ? `复检未启用 (${disabledAccountCount})` : '复检未启用';
 
@@ -2540,6 +2607,8 @@ function updateButtons() {
   el('cancelScanBtn').textContent = active && stoppingRunId === active ? '停止中…' : '停止';
   el('extCancelBtn').hidden = !active;
   el('extCancelBtn').disabled = el('cancelScanBtn').disabled;
+  el('liveStopBtn').disabled = el('cancelScanBtn').disabled;
+  el('liveStopBtn').textContent = el('cancelScanBtn').textContent;
   el('extRunQueueBtn').disabled = busy || Boolean(active) || externalQueue.length === 0;
   el('extQuickRunBtn').disabled = busy || Boolean(active);
 
@@ -2547,12 +2616,7 @@ function updateButtons() {
   const hasHistory = (appState?.history?.length || 0) > 0;
   const isMagpieBatch = !shownRun?.source || shownRun.source === 'magpie';
   el('batchSelectShell').hidden = !hasHistory && !hasRun;
-  el('reportBtnGroup').hidden = !hasRun;
-  el('applyBatchNotesBtn').hidden = !hasRun || !isMagpieBatch;
-
-  for (const id of ['copyMarkdownBtn', 'openReportPreviewBtn', 'applyBatchNotesBtn']) {
-    el(id).disabled = !hasRun || (id === 'applyBatchNotesBtn' && (busy || !isMagpieBatch));
-  }
+  el('applyBatchNotesBtn').disabled = !hasRun || busy || !isMagpieBatch;
 
   const canManage = Boolean(appState?.manage);
   const eligible = shownRows.filter(canSelectRow);
@@ -2586,9 +2650,6 @@ function updateButtons() {
   const countEl = el('selectedCount');
   countEl.textContent = checked.length ? `已选 ${checked.length} 项` : '';
   countEl.hidden = !checked.length;
-
-  const metaStrip = el('resultsMetaStrip');
-  metaStrip.hidden = el('runMetaSummary').hidden && el('diffInlineBadge').hidden && countEl.hidden;
 
   const cronVal = el('cronInput').value.trim().replace(/\s+/g, ' ');
   el('saveScheduleBtn').disabled = busy || el('cronInput').disabled;
@@ -2644,7 +2705,9 @@ async function loadDetails(append = false) {
 
   if (!append && shownRun && shownRun.status !== 'running') {
     reportCtrl.invalidateCache();
-    void reportCtrl.loadInlineDiff(shownRun);
+    if (el('settingsDialog').open && activeSettingsTab === 'maintenance') {
+      void reportCtrl.loadForSettings(selectedRunId, appState?.history || []);
+    }
   }
 }
 
@@ -2715,15 +2778,12 @@ function renderScheduleState(inspection) {
   if (!inspection) return;
   const cron = inspection.cron || '';
   const pill = el('scheduleStatusPill');
-  const dot = el('scheduleDot');
   if (cron) {
     pill.textContent = cron;
     pill.dataset.status = 'match';
-    dot.dataset.status = 'ok';
   } else {
     pill.textContent = '已关闭';
     pill.dataset.status = 'unsupported';
-    dot.dataset.status = 'off';
   }
   const meta = el('scheduleMeta');
   if (!cron) {
@@ -2776,6 +2836,7 @@ async function refreshState() {
 
     if (stoppingRunId !== data.active) stoppingRunId = '';
     renderLiveProgress(data.progress);
+    syncLivePolling(data.active);
 
     const history = Array.isArray(data.history) ? data.history.slice(0, 20) : [];
     const sel = el('batchSelect');
@@ -2966,9 +3027,6 @@ el('loadMoreBtn').addEventListener('click', () => {
   });
 });
 
-el('copyMarkdownBtn').addEventListener('click', () => void reportCtrl.copyMarkdown(selectedRunId));
-el('openReportPreviewBtn').addEventListener('click', () => void reportCtrl.openPreview(selectedRunId, appState?.history || [], 'markdown'));
-
 function renderCronPresetsHighlight(val) {
   for (const btn of el('cronPresets').querySelectorAll('.mini-pill')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.cron === val));
@@ -3005,13 +3063,12 @@ el('saveScheduleBtn').addEventListener('click', () => {
     });
     el('cronInput').value = res.cron || '';
     renderScheduleState(res);
-    el('scheduleDialog').close();
     showToast(res.cron ? '定时巡检已保存' : '已关闭定时巡检', 'success');
   });
 });
 
 // Click backdrop to close non-destructive modals
-for (const dialogId of ['settingsDialog', 'scheduleDialog', 'bankDialog', 'detailDialog', 'reportDialog', 'groupDialog', 'noteDialog']) {
+for (const dialogId of ['settingsDialog', 'detailDialog', 'groupDialog', 'noteDialog']) {
   const dlg = el(dialogId);
   dlg.addEventListener('click', event => {
     if (event.target === dlg) dlg.close();

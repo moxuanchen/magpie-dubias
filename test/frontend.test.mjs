@@ -97,6 +97,7 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
       ['/palette.css', /text\/css/i],
       ['/style.css', /text\/css/i],
       ['/app.js', /javascript/i],
+      ['/sample-cards.js', /javascript/i],
       ['/report-view.js', /javascript/i],
       ['/detail-modal.js', /javascript/i],
       ['/liquid-glass.js', /javascript/i],
@@ -209,6 +210,17 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
     const chJson = await chRes.json();
     assert.equal(chJson.prompts.length, 3);
 
+    // 9a. Lightweight op:'live' endpoint works cleanly when idle
+    const liveIdleRes = await fetch(`${inst.url}/v1/page`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': injectedToken },
+      body: JSON.stringify({ op: 'live' }),
+    });
+    assert.equal(liveIdleRes.status, 200);
+    const liveIdleJson = await liveIdleRes.json();
+    assert.equal(liveIdleJson.active, null);
+    assert.equal(liveIdleJson.progress, null);
+
     const lowPool = [7, 14, 19, 27, 37, 42, 52, 64, 73, 83, 88, 95, 119, 128, 137, 146];
     const highPool = [204, 213, 231, 247, 268, 279, 289, 294, 305, 312, 319, 333, 341, 349];
     const reply300 = seed => Array.from({ length: 300 }, (_, i) => (i % 2 === 0 ? lowPool[((i + seed) * 3) % lowPool.length] : highPool[((i + seed) * 5) % highPool.length])).join(', ');
@@ -222,9 +234,9 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
         engineMode: 'dubias',
         protocol: 'multilingual3',
         replies: [
-          { round: 1, expectedCount: 300, text: reply300(0) },
-          { round: 2, expectedCount: 300, text: reply300(5) },
-          { round: 3, expectedCount: 300, text: reply300(11) },
+          { round: 1, expectedCount: 300, prompt: chJson.prompts[0].prompt, text: reply300(0) },
+          { round: 2, expectedCount: 300, prompt: chJson.prompts[1].prompt, text: reply300(5) },
+          { round: 3, expectedCount: 300, prompt: chJson.prompts[2].prompt, text: reply300(11) },
         ],
         saveToHistory: true,
       }),
@@ -234,6 +246,9 @@ test('Live HTTP smoke test: static assets, CSP, Host/Origin/token enforcement, C
     assert.ok(scJson.runId);
     assert.equal(scJson.row.evidence.dubias.available, true);
     assert.equal(scJson.row.evidence.dubias.rerankUsed, true);
+    assert.equal(scJson.row.evidence.rounds.length, 3);
+    assert.equal(scJson.row.evidence.rounds[0].prompt, chJson.prompts[0].prompt);
+    assert.ok(scJson.row.evidence.rounds[0].replyText.length > 100);
     assert.equal(scJson.row.evidence.modeldial, undefined);
     assert.equal(scJson.row.evidence.modeltrace, undefined);
     assert.equal(JSON.stringify(scJson.report).includes('[object Object]'), false);
@@ -342,7 +357,7 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
   const missingIds = [...queriedIds].filter(id => !htmlIds.has(id));
   assert.deepEqual(missingIds, [], `web/*.js queries missing DOM IDs: ${missingIds.join(', ')}`);
 
-  // 1b. Round-3 decluttered DOM IDs intentionally removed, new progressive-disclosure IDs present
+  // 1b. Decluttered main screen + Dubias SampleCard / Unified Settings IDs present
   for (const removedId of [
     'accountPicker',
     'accountMatches',
@@ -351,25 +366,39 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
     'copyTextBtn',
     'exportJsonBtn',
     'exportCsvBtn',
+    'openScheduleBtn',
+    'openBanksBtn',
+    'adminBadge',
+    'kpiStrip',
+    'reportBtnGroup',
   ]) {
-    assert.equal(htmlIds.has(removedId), false, `Removed clutter ID #${removedId} should not remain in web/index.html`);
+    assert.equal(htmlIds.has(removedId), false, `Removed main-screen clutter ID #${removedId} should not remain in web/index.html`);
   }
   for (const addedId of [
     'accountPager',
     'modelSearchWrap',
     'batchSelectShell',
-    'reportBtnGroup',
     'filterActionBar',
     'bulkActionsBar',
-    'resultsMetaStrip',
     'tableFooter',
+    'liveSampleStage',
+    'liveSampleGrid',
+    'liveLaneTabs',
+    'singleResultView',
+    'singleSampleStrip',
+    'singleResultHero',
+    'settingsTabs',
+    'settingsPaneGeneral',
+    'settingsPaneAppearance',
+    'settingsPaneSchedule',
+    'settingsPaneMaintenance',
   ]) {
-    assert.ok(htmlIds.has(addedId), `Round-3 progressive-disclosure ID #${addedId} must exist in web/index.html`);
+    assert.ok(htmlIds.has(addedId), `Expected UI ID #${addedId} must exist in web/index.html`);
   }
   assert.equal(indexHtml.includes('brand-mark'), false, 'Decorative 3-dot .brand-mark should be removed from header');
   assert.equal(indexHtml.includes('手动勾选账号'), false, 'Redundant nested <details> account summary should be removed');
   for (const modalExportId of ['dialogCopyMdBtn', 'dialogCopyTextBtn', 'dialogDownloadJsonBtn', 'dialogDownloadCsvBtn']) {
-    assert.ok(htmlIds.has(modalExportId), `Full export control #${modalExportId} must remain inside #reportDialog`);
+    assert.ok(htmlIds.has(modalExportId), `Full export control #${modalExportId} must remain inside Settings maintenance tab`);
   }
 
   // 2. Every /v1/page `op` called via send('op', ...) in web/*.js must exist in src/scanner.js dispatch
@@ -395,11 +424,31 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
   const thCount = (theadMatch[1].match(/<th\b/gi) || []).length;
   assert.equal(thCount, 6, `Main results table must have strictly 6 columns, found ${thCount}`);
 
-  // 4. #11 Progressive disclosure: schedule, bank sync, and advanced settings live in <dialog> modals
-  for (const dialogId of ['settingsDialog', 'scheduleDialog', 'bankDialog', 'detailDialog', 'reportDialog', 'confirmClearAliasesDialog']) {
+  // 4. Unified Settings progressive disclosure: schedule, bank sync, reports & advanced settings live inside #settingsDialog
+  for (const dialogId of ['settingsDialog', 'detailDialog', 'confirmClearAliasesDialog']) {
     assert.ok(
       new RegExp(`<dialog[^>]+id="${dialogId}"`, 'i').test(indexHtml),
       `Progressive-disclosure dialog #${dialogId} must exist`,
+    );
+  }
+  const settingsDialogMatch = /<dialog[^>]+id="settingsDialog"[\s\S]*?<\/dialog>/i.exec(indexHtml);
+  assert.ok(settingsDialogMatch, '#settingsDialog must exist');
+  for (const tuckedId of [
+    'cronInput',
+    'saveScheduleBtn',
+    'bankCards',
+    'updateBanksBtn',
+    'reportMarkdownPre',
+    'diffBaselineSelect',
+    'recheckDisabledBtn',
+    'applyBatchNotesBtn',
+    'saveAccountGroupBtn',
+    'saveModelGroupBtn',
+    'adminKeyPathHint',
+  ]) {
+    assert.ok(
+      settingsDialogMatch[0].includes(`id="${tuckedId}"`),
+      `Advanced control #${tuckedId} must be tucked inside #settingsDialog`,
     );
   }
 
@@ -473,11 +522,10 @@ test('Frontend-Backend API Contract, DOM Wiring & Minimalist UI (#11) Audit', ()
   assert.match(styleCss, /button\.primary:disabled\s*\{[\s\S]*?background:\s*var\(--soft\)/, 'button.primary:disabled must be muted');
   assert.match(styleCss, /\.account-name[\s\S]*?text-overflow:\s*ellipsis/, 'account-name must single-line truncate with ellipsis');
   assert.match(styleCss, /\.table-wrap\[data-empty="true"\]\s+thead\s*\{\s*display:\s*none;\s*\}/, 'Empty table must hide thead via CSS');
-  assert.ok(indexHtml.includes('Dubias · 多语种 3 轮'), 'Step 3 Dubias engine badge must exist');
+  assert.equal(indexHtml.includes('Dubias · 多语种 3 轮'), false, 'Technical engine jargon badge should not clutter main screen');
   assert.match(indexHtml, /id="selectFilteredModels"[^>]*>全选<\/button>/, '#selectFilteredModels must be labeled 全选');
   assert.match(indexHtml, /id="clearModelSelection"[^>]*>取消全选<\/button>/, '#clearModelSelection must be labeled 取消全选');
-  assert.match(indexHtml, /id="copyMarkdownBtn"[^>]*>复制汇报<\/button>/, '#copyMarkdownBtn must be labeled 复制汇报');
-  assert.match(indexHtml, /id="openReportPreviewBtn"[^>]*>导出 \/ 对比<\/button>/, '#openReportPreviewBtn must be labeled 导出 / 对比');
+  assert.match(indexHtml, /id="dialogCopyMdBtn"[^>]*>复制 Markdown<\/button>/, '#dialogCopyMdBtn must remain in Settings maintenance tab');
   for (const redundantSub of ['同族/合并', '疑似降智', '型号不符']) {
     assert.equal(indexHtml.includes(redundantSub), false, `Redundant KPI sub-label "${redundantSub}" should be removed`);
   }
@@ -669,14 +717,37 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
     byId('liquidGlassModes').querySelectorAll('button').find(b => b.dataset.glass === 'ultra').click();
     byId('accentSwatches').querySelectorAll('button').find(b => b.dataset.accent === 'blue').click();
     assert.equal(byId('gatewayBadge').hidden, false, '#gatewayBadge visible when connected');
-    assert.equal(byId('gatewayBadge').textContent, '网关正常');
-    assert.equal(byId('adminBadge').textContent, '只读');
+    assert.equal(byId('gatewayBadge').textContent, '已连接');
+    assert.equal(byId('settingsAdminPill').textContent, '只读检测模式');
     assert.equal(byId('accountPager').hidden, true, '1-page account list must hide pager');
     assert.equal(byId('accountPagerFooter').hidden, true, '1-page list without skip hint hides pager footer');
     assert.equal(byId('resetAccountFilters').hidden, true, 'Reset filter button hidden when no filter active');
     assert.equal(byId('modelSearchWrap').hidden, true, 'Model search box auto-hidden when <= 12 models');
     assert.equal(byId('cancelScanBtn').hidden, true, 'Stop button hidden when no active scan');
-    assert.equal(byId('recheckDisabledBtn').hidden, true, 'Recheck disabled hidden when 0 disabled accounts');
+    assert.equal(byId('recheckDisabledBtn').disabled, true, 'Recheck disabled button disabled when 0 disabled accounts');
+
+    // Settings 4-tab switching works cleanly
+    const schedTab = byId('settingsTabs').querySelectorAll('button').find(b => b.dataset.settingsTab === 'schedule');
+    const maintTab = byId('settingsTabs').querySelectorAll('button').find(b => b.dataset.settingsTab === 'maintenance');
+    const genTab = byId('settingsTabs').querySelectorAll('button').find(b => b.dataset.settingsTab === 'general');
+    assert.ok(schedTab && maintTab && genTab, 'Settings tabs must exist');
+    schedTab.click();
+    assert.equal(byId('settingsPaneSchedule').hidden, false);
+    assert.equal(byId('settingsPaneGeneral').hidden, true);
+    maintTab.click();
+    assert.equal(byId('settingsPaneMaintenance').hidden, false);
+    assert.equal(byId('settingsPaneSchedule').hidden, true);
+    genTab.click();
+    assert.equal(byId('settingsPaneGeneral').hidden, false);
+
+    // Switching to Manual tab auto-renders 3 Dubias SampleCards with prompts & editable reply boxes
+    byId('tabBtnManual').click();
+    await waitUntil(() => byId('manualPromptsContainer').children.length === 3);
+    const manualCards = byId('manualPromptsContainer').children;
+    assert.equal(manualCards.length, 3, 'Manual tab must auto-generate 3 SampleCards');
+    assert.ok(manualCards[0].querySelector('.sample-prompt-text').textContent.length > 20, 'SampleCard displays prompt text');
+    assert.ok(manualCards[0].querySelector('.manual-reply-input'), 'Manual SampleCard renders editable reply textarea');
+    byId('tabBtnMagpie').click();
 
     // Step 2 family chips: Claude & Gemini must be hidden under Codex (0 matching models)
     const familyBuiltins = byId('modelGroupBar').querySelectorAll('.group-chip').map(b => b.dataset.builtin);
@@ -740,13 +811,11 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
 
     // 2. Empty-batch progressive disclosure
     assert.equal(byId('batchSelectShell').hidden, true, 'Batch select hidden when no history');
-    assert.equal(byId('kpiStrip').hidden, true, 'KPI strip hidden on empty batch');
-    assert.equal(byId('filterActionBar').hidden, true, 'Filter/bulk bar hidden on empty batch');
+    assert.equal(byId('singleResultView').hidden, true, 'Single result view hidden on empty batch');
+    assert.equal(byId('filterActionBar').hidden, true, 'Filter bar hidden on empty batch');
     assert.equal(byId('statusFilterPills').hidden, true, 'Status filter pills hidden on empty batch');
     assert.equal(byId('bulkActionsBar').hidden, true, 'Bulk actions hidden on empty batch');
-    assert.equal(byId('reportBtnGroup').hidden, true, 'Export toolbar hidden on empty batch');
-    assert.equal(byId('applyBatchNotesBtn').hidden, true, 'Apply notes button hidden on empty batch');
-    assert.equal(byId('resultsMetaStrip').hidden, true, 'Meta strip hidden on empty batch');
+    assert.equal(byId('applyBatchNotesBtn').disabled, true, 'Apply notes button disabled on empty batch');
     assert.equal(byId('tableFooter').hidden, true, 'Table footer hidden on empty batch');
     assert.equal(byId('tableRegion').dataset.empty, 'true', 'Table region flagged data-empty="true"');
     assert.equal(byId('tableRegion').querySelector('thead').hidden, true, 'Table thead hidden on empty batch');
@@ -887,22 +956,78 @@ test('Round-3 Behavioral Regression: 模型取消全选/全选, empty-batch & ac
     }
     assert.equal(scanDone, true, 'Mock Magpie scan must complete before inspecting active-batch UI');
 
-    // Refresh frontend UI so it loads the completed batch & rows
+    // Refresh frontend UI so it loads the completed 2-account batch & rows
     byId('refreshScopeBtn').click();
     await waitUntil(() => (
-      byId('kpiStrip').hidden === false &&
       byId('runMetaSummary').textContent.includes('已完成') &&
       byId('resultRows').querySelector('input') !== null
     ));
 
     assert.equal(byId('batchSelectShell').hidden, false, 'Batch select shown once history exists');
-    assert.equal(byId('kpiStrip').hidden, false, 'KPI strip shown for active batch');
-    assert.equal(byId('filterActionBar').hidden, false, 'Filter bar shown for active batch');
-    assert.equal(byId('statusFilterPills').hidden, false, 'Status filter pills shown for active batch');
-    assert.equal(byId('reportBtnGroup').hidden, false, 'Export toolbar shown for active batch');
+    assert.equal(byId('singleResultView').hidden, true, 'Multi-row batch uses table view');
+    assert.equal(byId('filterActionBar').hidden, false, 'Filter bar shown for multi-row batch');
+    assert.equal(byId('statusFilterPills').hidden, false, 'Status filter pills shown for multi-row batch');
     assert.equal(byId('tableRegion').dataset.empty, 'false', 'Table region active');
     assert.equal(byId('tableRegion').querySelector('thead').hidden, false, 'Table thead visible for active batch');
     assert.equal(byId('tableFooter').hidden, false, 'Table footer visible for active batch');
+
+    // Clicking "查看回答" opens Detail Drawer with SampleStrip (prompts + replies) & collapsed tech fold
+    const firstDetailBtn = byId('resultRows').children[0].querySelectorAll('button').find(b => b.textContent === '查看回答');
+    assert.ok(firstDetailBtn, 'Result row must expose 查看回答 button');
+    firstDetailBtn.click();
+    assert.equal(byId('detailDialog').open, true, 'Detail drawer opens cleanly');
+    const detailStripBtns = byId('detailContent').querySelectorAll('.sample-strip-btn');
+    assert.equal(detailStripBtns.length, 3, 'Detail drawer renders 3-round SampleStrip');
+    assert.ok(byId('detailContent').querySelector('.sample-prompt-text').textContent.length > 20, 'Expanded sample card shows round prompt');
+    assert.ok(byId('detailContent').querySelector('.sample-reply-box').value.length > 100, 'Expanded sample card shows round reply text');
+    assert.ok(byId('detailContent').querySelector('.tech-details-fold'), 'Technical diagnostics tucked inside collapsed fold');
+    byId('closeDetailDialogBtn').click();
+
+    // Verify single-target scan renders direct Dubias ResultHero + SampleStrip without needing modal
+    const singleAccountId = byId('accountOptions').children[0].dataset.id;
+    const singleStartRes = await origFetch(`${inst.url}/v1/page`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': inst.pageToken },
+      body: JSON.stringify({
+        op: 'start',
+        mode: 'normal',
+        provider: 'codex',
+        accountIds: [singleAccountId],
+        models: ['gpt-6.3-astra'],
+        engineMode: 'dubias',
+        protocol: 'multilingual3',
+      }),
+    });
+    assert.equal(singleStartRes.status, 200);
+    const { runId: singleRunId } = await singleStartRes.json();
+    let singleDone = false;
+    const singleDeadline = Date.now() + 8000;
+    while (Date.now() < singleDeadline) {
+      const st = await origFetch(`${inst.url}/v1/page`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Magpie-Dubias-Page': inst.pageToken },
+        body: JSON.stringify({ op: 'state' }),
+      }).then(r => r.json());
+      if (!st.active && st.history?.[0]?.id === singleRunId && st.history[0].status === 'completed') {
+        singleDone = true;
+        break;
+      }
+      await new Promise(r => prevGlobals.setTimeout(r, 40));
+    }
+    assert.equal(singleDone, true, 'Single-target scan must complete');
+    byId('refreshScopeBtn').click();
+    await waitUntil(() => byId('singleResultView').hidden === false);
+    assert.equal(byId('batchResultView').hidden, true, 'Single-target result hides table view');
+    const singleStripBtns = byId('singleSampleStrip').querySelectorAll('.sample-strip-btn');
+    assert.equal(singleStripBtns.length, 3, 'Single-result view shows 3-round SampleStrip');
+    assert.ok(byId('singleResultHero').querySelector('.result-hero-model'), 'Single-result view shows ResultHero');
+    // Expanding sample 1 in SampleStrip reveals its prompt & reply card
+    singleStripBtns[0].click();
+    assert.ok(byId('singleSampleStrip').querySelector('.sample-card'), 'Clicking SampleStrip pill expands SampleCard inline');
+    // Switch back to the 2-account batch for bulk-action regression checks below
+    byId('batchSelect').value = runId;
+    byId('batchSelect').dispatchEvent({ type: 'change', bubbles: true });
+    await waitUntil(() => byId('batchResultView').hidden === false && byId('resultRows').querySelector('input') !== null);
 
     // Zero-count status filter pills must be hidden (only 'all' + non-zero counts visible)
     const pills = byId('statusFilterPills').querySelectorAll('.filter-pill');

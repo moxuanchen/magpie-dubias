@@ -151,7 +151,7 @@ function classifyStreamError(errObj, defaultStatus) {
   return new ProbeError('invalid_response', status, undefined, msg || 'invalid_response');
 }
 
-function createProtocolSseAccumulator(protocol, startedAt) {
+function createProtocolSseAccumulator(protocol, startedAt, onDelta = null) {
   let lineBuffer = '';
   let currentEvent = '';
   let dataLines = [];
@@ -165,9 +165,24 @@ function createProtocolSseAccumulator(protocol, startedAt) {
   let streamError = null;
   const textParts = [];
   const refusalParts = [];
+  let lastEmitAt = 0;
 
-  const markTtft = () => {
-    if (ttftMs === null) ttftMs = Math.max(1, Date.now() - startedAt);
+  const emitDelta = (force = false) => {
+    if (typeof onDelta !== 'function') return;
+    const ts = Date.now();
+    if (!force && ts - lastEmitAt < 120) return;
+    lastEmitAt = ts;
+    const text = textParts.join('');
+    try {
+      onDelta({ text, parsedCount: countIntegersQuick(text), ttftMs });
+    } catch {}
+  };
+
+  const pushText = piece => {
+    const isFirst = ttftMs === null;
+    if (isFirst) ttftMs = Math.max(1, Date.now() - startedAt);
+    textParts.push(piece);
+    emitDelta(isFirst);
   };
 
   function handleOpenAIChat(obj) {
@@ -185,8 +200,7 @@ function createProtocolSseAccumulator(protocol, startedAt) {
     if (delta && typeof delta === 'object') {
       const piece = extractChatDeltaContent(delta.content);
       if (piece) {
-        markTtft();
-        textParts.push(piece);
+        pushText(piece);
       }
       if (typeof delta.refusal === 'string' && delta.refusal) {
         refusalParts.push(delta.refusal);
@@ -214,16 +228,14 @@ function createProtocolSseAccumulator(protocol, startedAt) {
     if (evtType === 'response.output_text.delta') {
       const piece = typeof obj.delta === 'string' ? obj.delta : typeof obj.text === 'string' ? obj.text : '';
       if (piece) {
-        markTtft();
-        textParts.push(piece);
+        pushText(piece);
       }
       return;
     }
 
     if (evtType === 'response.output_text.done') {
       if (!textParts.length && typeof obj.text === 'string' && obj.text) {
-        markTtft();
-        textParts.push(obj.text);
+        pushText(obj.text);
       }
       return;
     }
@@ -234,8 +246,7 @@ function createProtocolSseAccumulator(protocol, startedAt) {
       if (!textParts.length) {
         const fallback = parseOpenAIResponses(target);
         if (fallback?.text) {
-          markTtft();
-          textParts.push(fallback.text);
+          pushText(fallback.text);
         }
       }
     }
@@ -260,8 +271,7 @@ function createProtocolSseAccumulator(protocol, startedAt) {
     }
     if (evtType === 'content_block_start') {
       if (obj.content_block?.type === 'text' && typeof obj.content_block?.text === 'string' && obj.content_block.text) {
-        markTtft();
-        textParts.push(obj.content_block.text);
+        pushText(obj.content_block.text);
       }
       return;
     }
@@ -271,8 +281,7 @@ function createProtocolSseAccumulator(protocol, startedAt) {
           ? String(obj.delta?.text ?? '')
           : '';
       if (piece) {
-        markTtft();
-        textParts.push(piece);
+        pushText(piece);
       }
       return;
     }
@@ -441,6 +450,7 @@ function httpViaProxy({
   signal,
   protocol = null,
   minPartialIntegers = 80,
+  onDelta = null,
 }) {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
@@ -592,7 +602,7 @@ function httpViaProxy({
       }
 
       decoder = new TextDecoder('utf-8');
-      sseAcc = createProtocolSseAccumulator(protocol, startedAt);
+      sseAcc = createProtocolSseAccumulator(protocol, startedAt, onDelta);
       mode = contentType.includes('text/event-stream')
         ? 'sse'
         : contentType.includes('application/json')
@@ -765,6 +775,7 @@ async function performRequest({
   fetcher = fetch,
   protocol = null,
   minPartialIntegers = 80,
+  onDelta = null,
 }) {
   const startedAt = Date.now();
   const proxyUrl = resolveProxyUrl(url);
@@ -787,6 +798,7 @@ async function performRequest({
       signal,
       protocol,
       minPartialIntegers,
+      onDelta,
     });
   }
 
@@ -930,7 +942,7 @@ async function performRequest({
         contentType.includes('text/event-stream') ||
         (!contentType.includes('application/json') && isLikelySsePrefix(trimmed))
       ) {
-        const sseAcc = createProtocolSseAccumulator(protocol, startedAt);
+        const sseAcc = createProtocolSseAccumulator(protocol, startedAt, onDelta);
         sseAcc.push(rawText);
         sseAcc.finish();
         const parsed = sseAcc.result();
@@ -955,7 +967,7 @@ async function performRequest({
     const reader = response.body.getReader();
     activeReader = reader;
     const decoder = new TextDecoder('utf-8');
-    const sseAcc = createProtocolSseAccumulator(protocol, startedAt);
+    const sseAcc = createProtocolSseAccumulator(protocol, startedAt, onDelta);
     let mode = contentType.includes('text/event-stream')
       ? 'sse'
       : contentType.includes('application/json')
@@ -1334,6 +1346,7 @@ export function createExternalClient({
     signal,
     lowEffort = false,
     useStream = stream,
+    onDelta = null,
   }) {
     const extraHeaders = sanitizeHeaders(headers, { allowAuth: false });
     const baseReqHeaders = {
@@ -1408,6 +1421,7 @@ export function createExternalClient({
         signal,
         fetcher,
         protocol,
+        onDelta,
       });
 
       if (res.ok) break;
@@ -1499,6 +1513,7 @@ export function createExternalClient({
     signal,
     stream: probeStream,
     lowEffort,
+    onDelta = null,
   }) {
     const cleanUrl = normalizeBaseUrl(baseUrl, blockedPort);
     const order = inferProtocolOrder(cleanUrl, protocol, model);
@@ -1520,6 +1535,7 @@ export function createExternalClient({
           signal,
           lowEffort: wantLowEffort && (proto === 'openai_chat' || proto === 'openai_responses'),
           useStream: wantStream,
+          onDelta,
         });
         if (!res.text || res.text.length > 32_000) {
           throw new ProbeError('invalid_sample', res.httpStatus);

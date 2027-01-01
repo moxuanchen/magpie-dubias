@@ -238,7 +238,7 @@ function classifyStreamErrorPayload(errObj) {
   return new ProbeError('invalid_response', status, undefined, msg || 'invalid_response');
 }
 
-function createChatSseParser(startedAt) {
+function createChatSseParser(startedAt, onDelta = null) {
   let lineBuffer = '';
   let dataLines = [];
   let responseId = null;
@@ -251,6 +251,18 @@ function createChatSseParser(startedAt) {
   let streamError = null;
   const textParts = [];
   const refusalParts = [];
+  let lastEmitAt = 0;
+
+  function emitDelta(force = false) {
+    if (typeof onDelta !== 'function') return;
+    const ts = Date.now();
+    if (!force && ts - lastEmitAt < 120) return;
+    lastEmitAt = ts;
+    const text = textParts.join('');
+    try {
+      onDelta({ text, parsedCount: countIntegersQuick(text), ttftMs });
+    } catch {}
+  }
 
   function dispatchData(payload) {
     const trimmed = payload.trim();
@@ -283,8 +295,10 @@ function createChatSseParser(startedAt) {
     if (delta && typeof delta === 'object') {
       const piece = extractDeltaContent(delta.content);
       if (piece) {
-        if (ttftMs === null) ttftMs = Math.max(1, Date.now() - startedAt);
+        const isFirst = ttftMs === null;
+        if (isFirst) ttftMs = Math.max(1, Date.now() - startedAt);
         textParts.push(piece);
+        emitDelta(isFirst);
       }
       if (typeof delta.refusal === 'string' && delta.refusal) {
         refusalParts.push(delta.refusal);
@@ -381,6 +395,7 @@ export async function readStreamedResponse(
     resetIdleTimer = () => {},
     signal = null,
     minPartialIntegers = 80,
+    onDelta = null,
   } = {},
 ) {
   const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
@@ -449,7 +464,7 @@ export async function readStreamedResponse(
       contentType.includes('text/event-stream') ||
       (!contentType.includes('application/json') && isLikelySsePrefix(trimmed))
     ) {
-      const sse = createChatSseParser(startedAt);
+      const sse = createChatSseParser(startedAt, onDelta);
       sse.push(rawText);
       sse.finish();
       const out = buildSseOutput(sse, Date.now(), false);
@@ -471,7 +486,7 @@ export async function readStreamedResponse(
       : null;
   let pendingPrefix = '';
   const jsonChunks = [];
-  const sse = createChatSseParser(startedAt);
+  const sse = createChatSseParser(startedAt, onDelta);
   let sawFirstBytes = false;
   let firstByteAt = null;
 
@@ -882,6 +897,7 @@ export function createGateway({
       firstChunkTimeoutMs = firstChunkTimeout,
       idleTimeoutMs = idleTimeout,
       signal,
+      onDelta = null,
     } = {},
   ) {
     const mergedHeaders = { ...(headers ?? {}) };
@@ -1004,6 +1020,7 @@ export function createGateway({
         clearFirstChunkTimer,
         resetIdleTimer,
         signal,
+        onDelta,
       });
     } finally {
       cleanup();
@@ -1056,6 +1073,7 @@ export function createGateway({
         firstChunkTimeoutMs: effFirstChunkTimeout,
         idleTimeoutMs: effIdleTimeout,
         signal,
+        onDelta: options?.onDelta ?? null,
       });
       return { ...out, usedLowEffort: state.useLowEffort };
     };
