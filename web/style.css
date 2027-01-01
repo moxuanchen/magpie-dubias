@@ -62,6 +62,8 @@
 }
 
 @media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sample-reply-box { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18); }
+  :root:not([data-theme="light"]) .result-hero-card { background: color-mix(in srgb, var(--block) 92%, var(--primary)); }
   :root:not([data-theme="light"]) {
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
     --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.34);
@@ -99,6 +101,18 @@
   --lg-glow: rgba(255, 255, 255, 0.16);
   --lg-fill: rgba(255, 255, 255, 0.10);
   --lg-fill-hover: rgba(255, 255, 255, 0.15);
+}
+
+:root[data-theme="dark"] .sample-reply-box {
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-theme="dark"] .result-hero-card {
+  background: color-mix(in srgb, var(--block) 92%, var(--primary));
+}
+
+:root[data-theme="dark"] .sample-card:hover {
+  box-shadow: var(--shadow-md);
 }
 
 /* Superellipse corners on supporting browsers (matches FlClash) */
@@ -2050,11 +2064,19 @@ input[type="checkbox"]:disabled {
   color: var(--on-surface-variant);
 }
 
+.live-stage progress {
+  accent-color: var(--primary);
+  height: 6px;
+  border-radius: var(--r-full);
+  overflow: hidden;
+}
+
 .pulse-dot {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--primary);
+  background: var(--success-fill);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--success-fill) 45%, transparent);
   animation: boot-pulse 1.2s ease-in-out infinite;
 }
 
@@ -2928,15 +2950,23 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   border-radius: var(--r-lg);
   background: var(--block);
   border: 1px solid var(--hairline);
-  transition: border-color 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.25s var(--ease-out), box-shadow 0.25s var(--ease-out), transform 0.25s var(--ease-out);
+}
+
+.sample-card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
 }
 
 .sample-card[data-busy="true"] {
   border-color: color-mix(in srgb, var(--primary) 42%, var(--hairline));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 9%, transparent);
 }
 
 .sample-card[data-warning="true"] {
   border-color: color-mix(in srgb, var(--amber) 48%, var(--hairline));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 10%, transparent);
 }
 
 .sample-card-head {
@@ -2972,12 +3002,28 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   align-items: center;
   gap: 5px;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 9px;
   border-radius: var(--r-full);
   font-size: 11.5px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   background: var(--inset);
   color: var(--on-surface-variant);
+}
+
+/* Status dot via pseudo-element (no DOM change needed; hidden while spinner shows) */
+.sample-state-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+.sample-state-badge:has(.sample-spinner:not([hidden]))::before {
+  display: none;
 }
 
 .sample-state-badge[data-tone="success"] {
@@ -2990,9 +3036,18 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   color: var(--amber);
 }
 
+.sample-state-badge[data-tone="warning"]:has(.sample-spinner:not([hidden])) {
+  animation: badge-breath 1.8s var(--ease-out) infinite;
+}
+
 .sample-state-badge[data-tone="danger"] {
   background: var(--red-soft);
   color: var(--red-text);
+}
+
+@keyframes badge-breath {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.62; }
 }
 
 .sample-spinner {
@@ -3103,6 +3158,13 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   font-size: 12px;
   line-height: 1.55;
   overscroll-behavior: contain;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: border-color 0.2s var(--ease-out);
+}
+
+.sample-reply-box:focus-visible {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--hairline));
+  outline: none;
 }
 
 .sample-reply-box[readonly] {
@@ -3137,6 +3199,15 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   font-size: 12.5px;
   color: var(--on-surface-variant);
   overflow-wrap: anywhere;
+}
+
+.sample-wait-box {
+  animation: wait-breathe 2.6s var(--ease-out) infinite;
+}
+
+@keyframes wait-breathe {
+  0%, 100% { opacity: 1; border-color: var(--border-strong); }
+  50% { opacity: 0.72; border-color: color-mix(in srgb, var(--primary) 34%, var(--border-strong)); }
 }
 
 .sample-error-box {
@@ -3187,6 +3258,13 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   font-size: 13px;
   text-align: left;
   min-width: 0;
+  transition: border-color 0.2s var(--ease-out), background 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out), transform 0.2s var(--ease-out);
+}
+
+.sample-strip-btn:hover {
+  border-color: color-mix(in srgb, var(--primary) 38%, var(--hairline));
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
 }
 
 .sample-strip-btn[data-expanded="true"] {
@@ -3232,13 +3310,33 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
 
 .sample-strip-detail {
   min-width: 0;
+  animation: strip-detail-in 0.24s var(--ease-out);
+}
+
+@keyframes strip-detail-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
 }
 
 /* Live Sampling Stage */
 .live-stage {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+  overflow: hidden;
+}
+
+.live-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--primary) 85%, transparent),
+    color-mix(in srgb, var(--primary) 30%, transparent) 70%,
+    transparent 100%);
+  pointer-events: none;
 }
 
 .live-lane-tabs {
@@ -3313,6 +3411,7 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
 }
 
 .result-hero-card {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3321,7 +3420,22 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   border-radius: var(--r-xl);
   background: var(--block);
   border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
   flex-wrap: wrap;
+}
+
+/* Brand accent edge on hero top */
+.result-hero-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--primary) 88%, transparent),
+    color-mix(in srgb, var(--primary) 42%, transparent) 55%,
+    transparent 100%);
+  pointer-events: none;
 }
 
 .result-hero-left {
@@ -3371,7 +3485,12 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   font-weight: 800;
   line-height: 1.05;
   letter-spacing: -0.03em;
+  background: linear-gradient(135deg, var(--primary) 20%, color-mix(in srgb, var(--primary) 62%, var(--luna)) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
   color: var(--primary);
+  font-variant-numeric: tabular-nums;
 }
 
 .result-hero-conf-label {
@@ -3403,12 +3522,35 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
   grid-template-columns: 24px minmax(110px, 1.4fr) minmax(60px, 0.8fr) minmax(90px, 1.2fr) 54px;
   align-items: center;
   gap: 10px;
-  min-height: 38px;
+  min-height: 40px;
   font-size: 13px;
+  border-radius: var(--r-sm);
+  padding: 0 6px;
+  transition: background 0.18s var(--ease-out);
+}
+
+.result-rank-row:hover {
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
 }
 
 .result-rank-row + .result-rank-row {
   border-top: 1px solid var(--hairline);
+}
+
+/* Podium colors for the top three ranks */
+.result-rank-row:nth-child(1) .result-rank-num {
+  color: var(--amber);
+  font-weight: 800;
+}
+
+.result-rank-row:nth-child(2) .result-rank-num {
+  color: var(--on-surface-variant);
+  font-weight: 800;
+}
+
+.result-rank-row:nth-child(3) .result-rank-num {
+  color: color-mix(in srgb, var(--amber) 62%, var(--on-surface-variant));
+  font-weight: 800;
 }
 
 .result-rank-name {
@@ -3439,6 +3581,16 @@ progress::-moz-progress-bar { background: var(--primary); border-radius: var(--r
 }
 
 .result-rank-progress::-webkit-progress-value {
+  background: var(--primary);
+  border-radius: var(--r-full);
+  transition: width 0.45s var(--spring);
+}
+
+.result-rank-row:nth-child(1) .result-rank-progress::-webkit-progress-value {
+  background: linear-gradient(90deg, var(--primary), color-mix(in srgb, var(--primary) 62%, var(--luna)));
+}
+
+.result-rank-progress::-moz-progress-bar {
   background: var(--primary);
   border-radius: var(--r-full);
 }
